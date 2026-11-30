@@ -1,4 +1,4 @@
-## 紙灣接龍：桌面畫面（介面層）。只負責排版、繪製與輸入，所有規則交給 scripts/rules/。
+## 紙灣接龍：畫面（介面層）。標題畫面＋牌桌；只負責排版、繪製、動畫與輸入，規則全部交給 scripts/rules/。
 extends Control
 
 const Cards := preload("res://scripts/rules/cards.gd")
@@ -6,71 +6,59 @@ const Rules := preload("res://scripts/rules/rules.gd")
 const GameSession := preload("res://scripts/rules/game_session.gd")
 const Puzzles := preload("res://scripts/rules/puzzles.gd")
 const Suits := preload("res://scripts/ui/suit_shapes.gd")
+const Art := preload("res://scripts/ui/art.gd")
 const P := Rules.Pile
 
-# ---- 配色：「紙」與「海灣」
-const C_SEA := Color("1f4a4f")
-const C_SEA_DEEP := Color("173a3f")
-const C_WAVE := Color(1, 1, 1, 0.045)
-const C_PAPER := Color("f7f1e3")
-const C_PAPER_EDGE := Color("d9cdb3")
-const C_INK := Color("23303a")
-const C_CORAL := Color("c8463d")
-const C_SAND := Color("e9dcc0")
-const C_GOLD := Color("f2b84b")
-const C_MINT := Color("8fd3c1")
-const C_SLOT := Color(1, 1, 1, 0.10)
-const C_SLOT_LINE := Color(1, 1, 1, 0.28)
-const C_TEXT_LIGHT := Color("f3ecdc")
-const C_TEXT_DIM := Color(0.95, 0.92, 0.85, 0.7)
-
+enum Screen { TITLE, GAME }
+const SAVE_PATH := "user://paper_cove_save.json"
 const DOUBLE_TAP_SEC := 0.35
 const DRAG_THRESHOLD := 10.0
-const ANIM_SEC := 0.16
+const MOVE_SEC := 0.24
+const DEAL_STAGGER := 0.018
+const CELEBRATE_PANEL_DELAY := 1.6
+const TEXT_LIGHT := Color("fffaf0")
+const TEXT_DIM := Color(1, 0.97, 0.9, 0.75)
 
 var game = GameSession.new()
-var font_regular: Font
-var font_bold: Font
+var screen: int = Screen.TITLE
+var L := {}
+var clock := 0.0
 
-var L := {}                       # 目前排版
-var selection = null              # {"type", "idx", "n"} 或 null
-var legal_targets: Array = []     # [{"type", "idx"}]
+var selection = null
+var legal_targets: Array = []
 var toast_text := ""
 var toast_time := 0.0
 var show_help := false
 var overlay_dismissed := false
-var help_scroll := 0.0
 
-# 指標
 var press_pos := Vector2.ZERO
 var press_hit = null
 var pressing := false
+var pressed_button := ""
 var dragging := false
 var drag_pos := Vector2.ZERO
 var last_tap_time := -10.0
 var last_tap_key := ""
 
-# 動畫
-var anim_from := {}               # card -> Vector2
-var anim_t := 1.0
+var anims := {}            # card -> {from, t0, dur, flip, arc}
+var shake_cards: Array = []
+var shake_t0 := -10.0
+var celebrate_t0 := -100.0
+var confetti: Array = []
+var _was_won := false
 
-# 截圖模式（--shot=路徑）
 var shot_path := ""
 var shot_frames := 0
-
-var _style_card: StyleBoxFlat
-var _style_card_sel: StyleBoxFlat
-var _style_btn: StyleBoxFlat
-var _style_btn_primary: StyleBoxFlat
-var _style_panel: StyleBoxFlat
+var shot_wait := 8
 
 func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	font_regular = _load_font("res://assets/fonts/PaperCoveUI-Medium.ttf")
-	font_bold = _load_font("res://assets/fonts/PaperCoveUI-Bold.ttf")
-	_make_styles()
+	Art.font_regular = _load_font("res://assets/fonts/PaperCoveUI-Medium.ttf")
+	Art.font_bold = _load_font("res://assets/fonts/PaperCoveUI-Bold.ttf")
+	Art.font_round = _load_font("res://assets/fonts/PaperCoveRound.ttf")
 	game.start_classic(_random_seed())
+	_load_save()
 	_parse_cmdline()
 	resized.connect(_relayout)
 	_relayout()
@@ -84,34 +72,29 @@ func _load_font(path: String) -> Font:
 func _random_seed() -> int:
 	return randi_range(1, 999999)
 
-func _make_styles() -> void:
-	_style_card = StyleBoxFlat.new()
-	_style_card.bg_color = C_PAPER
-	_style_card.border_color = C_PAPER_EDGE
-	_style_card.set_border_width_all(1)
-	_style_card.shadow_color = Color(0, 0, 0, 0.22)
-	_style_card.shadow_size = 3
-	_style_card.shadow_offset = Vector2(0, 1.5)
-	_style_card_sel = _style_card.duplicate()
-	_style_card_sel.bg_color = Color("fff8e0")
-	_style_card_sel.border_color = C_GOLD
-	_style_btn = StyleBoxFlat.new()
-	_style_btn.bg_color = Color(1, 1, 1, 0.10)
-	_style_btn.border_color = Color(1, 1, 1, 0.22)
-	_style_btn.set_border_width_all(1)
-	_style_btn.set_corner_radius_all(12)
-	_style_btn_primary = _style_btn.duplicate()
-	_style_btn_primary.bg_color = C_SAND
-	_style_btn_primary.border_color = C_SAND
-	_style_panel = StyleBoxFlat.new()
-	_style_panel.bg_color = C_PAPER
-	_style_panel.border_color = C_PAPER_EDGE
-	_style_panel.set_border_width_all(2)
-	_style_panel.set_corner_radius_all(18)
-	_style_panel.shadow_color = Color(0, 0, 0, 0.35)
-	_style_panel.shadow_size = 14
+# ---------------------------------------------------------------- 存檔
+func _save() -> void:
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(game.to_dict()))
 
-## 截圖／展示用參數：--shot=out.png --scenario=classic|endgame|endgame-fail|endgame-win|select|help --seed=N
+func _load_save() -> void:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var d = JSON.parse_string(f.get_as_text())
+	if d is Dictionary:
+		var g2 = GameSession.new()
+		if g2.from_dict(d):
+			game = g2
+
+func _has_continue() -> bool:
+	return game.is_in_progress()
+
+# ---------------------------------------------------------------- 截圖／展示參數
+## --shot=out.png --scenario=title|classic|select|endgame|endgame-select|endgame-fail|endgame-win|help|title-help --seed=N
 func _parse_cmdline() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--seed="):
@@ -119,34 +102,42 @@ func _parse_cmdline() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot_path = a.substr(7)
+		elif a.begins_with("--wait="):
+			shot_wait = int(a.substr(7))
 		elif a.begins_with("--scenario="):
 			_apply_scenario(a.substr(11))
 
 func _apply_scenario(name: String) -> void:
+	if name.begins_with("title"):
+		screen = Screen.TITLE
+		show_help = name == "title-help"
+		return
+	screen = Screen.GAME
 	match name:
-		"endgame":
+		"endgame", "endgame-select", "endgame-win", "endgame-fail":
 			game.start_endgame(0)
-		"endgame-select":
-			game.start_endgame(0)
-			_select({"type": P.COLUMN, "idx": 2, "n": 1})
-		"endgame-win":
-			game.start_endgame(0)
-			game.try_move(Rules.move(P.COLUMN, 2, P.CELL, 0))
-			game.try_move(Rules.move(P.COLUMN, 2, P.FOUNDATION, 1))
-			game.try_move(Rules.move(P.COLUMN, 2, P.FOUNDATION, 0))
-			game.try_move(Rules.move(P.CELL, 0, P.FOUNDATION, 0))
-		"endgame-fail":
-			game.start_endgame(0)
-			game.try_move(Rules.move(P.COLUMN, 2, P.COLUMN, 0))
-			game.try_move(Rules.move(P.COLUMN, 0, P.CELL, 0))
-			game.try_move(Rules.move(P.COLUMN, 2, P.FOUNDATION, 1))
-			game.try_move(Rules.move(P.COLUMN, 2, P.FOUNDATION, 0))
-		"select":
-			# 選取第一個可搬到別欄的牌串，展示可放位置提示
-			for m in Rules.legal_moves(game.state, true):
+			if name == "endgame-select":
+				_select({"type": P.COLUMN, "idx": 2, "n": 1})
+			elif name == "endgame-win":
+				for m in [Rules.move(P.COLUMN, 2, P.CELL, 0), Rules.move(P.COLUMN, 2, P.FOUNDATION, 1), Rules.move(P.COLUMN, 2, P.FOUNDATION, 0), Rules.move(P.CELL, 0, P.FOUNDATION, 0)]:
+					game.try_move(m)
+				_start_celebration()
+				celebrate_t0 = -0.5
+			elif name == "endgame-fail":
+				for m in [Rules.move(P.COLUMN, 2, P.COLUMN, 0), Rules.move(P.COLUMN, 0, P.CELL, 0), Rules.move(P.COLUMN, 2, P.FOUNDATION, 1), Rules.move(P.COLUMN, 2, P.FOUNDATION, 0)]:
+					game.try_move(m)
+		"select", "classic-moved":
+			var ms: Array = Rules.legal_moves(game.state, true)
+			for m in ms:
 				if m.src_type == P.COLUMN and m.dst_type == P.COLUMN and not game.state.columns[m.dst].is_empty():
-					_select({"type": P.COLUMN, "idx": m.src, "n": m.n})
+					if name == "select":
+						_select({"type": P.COLUMN, "idx": m.src, "n": m.n})
+					else:
+						game.try_move(m)
 					break
+		"deal":
+			_relayout()
+			_start_deal()
 		"help":
 			show_help = true
 
@@ -178,7 +169,7 @@ func _relayout() -> void:
 		_layout_portrait(L.safe)
 	else:
 		_layout_landscape(L.safe)
-	_layout_overlay()
+	_layout_title(L.safe)
 	queue_redraw()
 
 func _layout_portrait(r: Rect2) -> void:
@@ -186,54 +177,50 @@ func _layout_portrait(r: Rect2) -> void:
 	var gap := 5.0
 	var group_gap := 10.0
 	var top := r.position.y + 6.0
-	L.header = Rect2(r.position.x + m, top, r.size.x - 2 * m, 64)
-	var cw := (r.size.x - 2 * m - 6 * gap - group_gap) / 8.0
-	cw = min(cw, 92.0)
+	L.hud = Rect2(r.position.x + m, top, r.size.x - 2 * m, 54)
+	var cw: float = min((r.size.x - 2 * m - 6 * gap - group_gap) / 8.0, 92.0)
 	var ch := cw * 1.42
 	L.cw = cw
 	L.ch = ch
 	var total_w := cw * 8 + gap * 6 + group_gap
 	var x0 := r.position.x + (r.size.x - total_w) / 2.0
-	var slot_y := top + 70.0
+	var slot_y := top + 66.0
 	L.cells = []
 	L.founds = []
 	for i in 4:
 		L.cells.append(Rect2(x0 + i * (cw + gap), slot_y, cw, ch))
 	for i in 4:
 		L.founds.append(Rect2(x0 + 4 * (cw + gap) - gap + group_gap + i * (cw + gap), slot_y, cw, ch))
-	var col_gap := (r.size.x - 2 * m - 8 * cw) / 7.0
-	col_gap = min(col_gap, 14.0)
+	var col_gap: float = min((r.size.x - 2 * m - 8 * cw) / 7.0, 14.0)
 	var cx0 := r.position.x + (r.size.x - (8 * cw + 7 * col_gap)) / 2.0
 	L.col_x = []
 	for i in 8:
 		L.col_x.append(cx0 + i * (cw + col_gap))
 	L.col_gap = col_gap
-	L.col_top = slot_y + ch + 16.0
-	var bar_h := 58.0
-	L.bottom_bar = Rect2(r.position.x, r.end.y - bar_h - 6.0, r.size.x, bar_h)
-	L.col_bottom = L.bottom_bar.position.y - 30.0
+	L.col_top = slot_y + ch + 14.0
+	var bar_h := 64.0
+	L.bottom_bar = Rect2(r.position.x, r.end.y - bar_h - 6.0, r.size.x, bar_h + 6.0)
+	L.col_bottom = L.bottom_bar.position.y - 28.0
 	L.fan_default = max(ch * 0.36, 22.0)
-	L.toast_rect = Rect2(r.position.x + 16, L.bottom_bar.position.y - 50, r.size.x - 32, 40)
-	# 底部按鈕列：每顆至少 44pt 高
+	L.toast_rect = Rect2(r.position.x + 16, L.bottom_bar.position.y - 48, r.size.x - 32, 38)
+	L.deck = Vector2(r.position.x + r.size.x * 0.5 - cw * 0.5, r.end.y - ch * 0.3)
 	var ids := _button_ids()
-	L.buttons = []
-	var bw := (r.size.x - 2 * m - (ids.size() - 1) * 6.0) / ids.size()
+	L.buttons = [{"id": "home", "rect": Rect2(L.hud.position.x + 5, L.hud.position.y + 5, 44, 44)}]
+	var bw := (r.size.x - 2 * m - (ids.size() - 1) * 8.0) / ids.size()
 	for i in ids.size():
-		L.buttons.append({"id": ids[i], "rect": Rect2(r.position.x + m + i * (bw + 6.0), L.bottom_bar.position.y + 4, bw, 50)})
+		L.buttons.append({"id": ids[i], "rect": Rect2(r.position.x + m + i * (bw + 8.0), L.bottom_bar.position.y + 4, bw, 58)})
 	_compute_fans()
 
 func _layout_landscape(r: Rect2) -> void:
 	var m := 16.0
-	var side_w: float = clamp(r.size.x * 0.17, 170.0, 260.0)
+	var side_w: float = clamp(r.size.x * 0.18, 190.0, 270.0)
 	L.sidebar = Rect2(r.position.x + m, r.position.y + m, side_w, r.size.y - 2 * m)
-	var main := Rect2(L.sidebar.end.x + m, r.position.y + m, r.end.x - L.sidebar.end.x - 2 * m, r.size.y - 2 * m)
+	var main := Rect2(L.sidebar.end.x + m * 1.5, r.position.y + m, r.end.x - L.sidebar.end.x - 2.5 * m, r.size.y - 2 * m)
 	L.main = main
 	var gap := 12.0
-	# 左側直排 4 個暫存格、右側直排 4 個收牌區，中間 8 欄
 	var ch_by_h := (main.size.y - 3 * gap) / 4.0
 	var cw_by_w := (main.size.x - 9 * gap - 2 * 18.0) / 10.0
-	var cw: float = min(cw_by_w, ch_by_h / 1.42)
-	cw = min(cw, 120.0)
+	var cw: float = min(min(cw_by_w, ch_by_h / 1.42), 120.0)
 	var ch := cw * 1.42
 	L.cw = cw
 	L.ch = ch
@@ -243,9 +230,8 @@ func _layout_landscape(r: Rect2) -> void:
 	L.founds = []
 	for i in 4:
 		L.cells.append(Rect2(x0, main.position.y + i * (ch + gap), cw, ch))
-	var fx := x0 + total_w - cw
 	for i in 4:
-		L.founds.append(Rect2(fx, main.position.y + i * (ch + gap), cw, ch))
+		L.founds.append(Rect2(x0 + total_w - cw, main.position.y + i * (ch + gap), cw, ch))
 	L.col_x = []
 	var cx0 := x0 + cw + 28.0
 	for i in 8:
@@ -254,45 +240,68 @@ func _layout_landscape(r: Rect2) -> void:
 	L.col_top = main.position.y
 	L.col_bottom = main.end.y - 40.0
 	L.fan_default = ch * 0.30
-	L.toast_rect = Rect2(cx0, main.end.y - 34, 8 * cw + 7 * gap, 34)
-	L.header = Rect2(L.sidebar.position.x, L.sidebar.position.y, side_w, 120)
-	var ids := _button_ids()
+	L.toast_rect = Rect2(cx0, main.end.y - 36, 8 * cw + 7 * gap, 36)
+	L.deck = Vector2(cx0 + 3.5 * (cw + gap), main.end.y + ch * 0.2)
+	var ids := ["home"] + _button_ids()
 	L.buttons = []
-	var by: float = L.sidebar.position.y + 180.0
-	# 依可用高度調整按鈕間距（最小 44pt 高）；放不下鍵盤說明時就不畫說明
-	var avail_h: float = L.sidebar.end.y - by
-	var step: float = clamp(avail_h / ids.size(), 50.0, 56.0)
-	var bh: float = step - 6.0
+	var by: float = L.sidebar.position.y + 196.0
+	var avail_h: float = L.sidebar.end.y - by - 12.0
+	var step: float = clamp(avail_h / ids.size(), 50.0, 62.0)
 	for i in ids.size():
-		L.buttons.append({"id": ids[i], "rect": Rect2(L.sidebar.position.x, by + i * step, side_w, bh)})
-	L.tips_y = by + ids.size() * step + 18.0
+		L.buttons.append({"id": ids[i], "rect": Rect2(L.sidebar.position.x + 12, by + i * step, side_w - 24, step - 8.0)})
+	L.tips_y = by + ids.size() * step + 14.0
 	_compute_fans()
+
+func _layout_title(r: Rect2) -> void:
+	var ids: Array = []
+	if _has_continue():
+		ids.append("title_continue")
+	ids.append_array(["title_classic", "title_endgame", "title_help"])
+	L.title_buttons = []
+	if L.portrait:
+		var bw: float = min(r.size.x - 56.0, 320.0)
+		var bh := 62.0
+		var gapy := 12.0
+		var total := ids.size() * bh + (ids.size() - 1) * gapy
+		var y0: float = max(r.position.y + r.size.y * 0.56, r.end.y - total - 50.0)
+		y0 = min(y0, r.end.y - total - 40.0)
+		for i in ids.size():
+			L.title_buttons.append({"id": ids[i], "rect": Rect2(r.position.x + (r.size.x - bw) / 2.0, y0 + i * (bh + gapy), bw, bh)})
+		L.logo_c = Vector2(r.position.x + r.size.x / 2.0, r.position.y + r.size.y * 0.15)
+		L.logo_fs = int(min(r.size.x * 0.16, 64.0))
+		L.fan_c = Vector2(r.position.x + r.size.x / 2.0, (L.logo_c.y + L.logo_fs * 1.4 + y0) / 2.0 + 10.0)
+		L.fan_cw = min(r.size.x * 0.21, (y0 - L.logo_c.y - L.logo_fs * 1.6) / 1.42 * 0.62)
+	else:
+		var bh2: float = clamp(r.size.y * 0.085, 54.0, 74.0)
+		var bw2: float = min((r.size.x - 80.0 - (ids.size() - 1) * 16.0) / ids.size(), 250.0)
+		var total2 := ids.size() * bw2 + (ids.size() - 1) * 16.0
+		var y2 := r.end.y - bh2 - r.size.y * 0.09
+		for i in ids.size():
+			L.title_buttons.append({"id": ids[i], "rect": Rect2(r.position.x + (r.size.x - total2) / 2.0 + i * (bw2 + 16.0), y2, bw2, bh2)})
+		L.logo_fs = int(clamp(r.size.y * 0.12, 40.0, 96.0))
+		L.logo_c = Vector2(r.position.x + r.size.x / 2.0, r.position.y + r.size.y * 0.14)
+		L.fan_c = Vector2(r.position.x + r.size.x / 2.0, (L.logo_c.y + L.logo_fs * 1.5 + y2) / 2.0 + 6.0)
+		L.fan_cw = min(r.size.y * 0.2, (y2 - L.logo_c.y - L.logo_fs * 1.6) / 1.42 * 0.62)
 
 func _button_ids() -> Array:
 	if game.mode == GameSession.Mode.ENDGAME:
-		return ["undo", "restart", "hint", "mode", "help"]
-	return ["undo", "restart", "new", "mode", "help"]
+		return ["undo", "restart", "hint", "help"]
+	return ["undo", "restart", "new", "help"]
 
-func _button_label(id: String) -> String:
+func _button_style(id: String) -> Dictionary:
+	var endg: bool = game.mode == GameSession.Mode.ENDGAME
 	match id:
-		"undo": return "復原"
-		"restart": return "重試" if game.mode == GameSession.Mode.ENDGAME else "重開"
-		"new": return "新局"
-		"hint": return "提示"
-		"mode": return "經典" if game.mode == GameSession.Mode.ENDGAME else "殘局"
-		"help": return "說明"
-	return id
-
-func _button_caption(id: String) -> String:
-	# 橫向側欄較寬，可以把按鈕說清楚並附上快捷鍵
-	match id:
-		"undo": return "復原一步　Z"
-		"restart": return ("重試本題" if game.mode == GameSession.Mode.ENDGAME else "重開本局") + "　R"
-		"new": return "發新牌局　N"
-		"hint": return "看提示　H"
-		"mode": return ("切到經典模式" if game.mode == GameSession.Mode.ENDGAME else "切到限步殘局") + "　M"
-		"help": return "玩法與操作　?"
-	return id
+		"home": return {"color": Art.BTN_TEAL, "label": "首頁", "icon": "home", "key": "Q"}
+		"undo": return {"color": Art.BTN_NAVY, "label": "復原", "icon": "undo", "key": "Z"}
+		"restart": return {"color": Art.BTN_TEAL, "label": "重試" if endg else "重開", "icon": "restart", "key": "R"}
+		"new": return {"color": Art.BTN_CORAL, "label": "新局", "icon": "new", "key": "N"}
+		"hint": return {"color": Art.BTN_GOLD, "label": "提示", "icon": "hint", "key": "H"}
+		"help": return {"color": Art.BTN_SAND, "label": "說明", "icon": "help", "key": "?", "dark": true}
+		"title_continue": return {"color": Art.BTN_GOLD, "label": "繼續遊戲", "icon": "continue", "sub": "回到上次的牌局"}
+		"title_classic": return {"color": Art.BTN_CORAL, "label": "開始遊戲", "icon": "play", "sub": "經典模式 · 發一副新牌"}
+		"title_endgame": return {"color": Art.BTN_TEAL, "label": "限步殘局", "icon": "flag", "sub": "在限定步數內收完"}
+		"title_help": return {"color": Art.BTN_SAND, "label": "玩法說明", "icon": "book", "sub": "三十秒看懂規則", "dark": true}
+	return {"color": Art.BTN_NAVY, "label": id, "icon": ""}
 
 func _compute_fans() -> void:
 	L.fans = []
@@ -302,15 +311,8 @@ func _compute_fans() -> void:
 		var f: float = L.fan_default
 		if n > 1:
 			f = min(f, avail / float(n - 1))
-		f = max(f, 12.0)
-		L.fans.append(f)
+		L.fans.append(max(f, 12.0))
 
-func _layout_overlay() -> void:
-	var w: float = min(size.x - 40.0, 360.0)
-	var hgt := 250.0
-	L.overlay = Rect2((size.x - w) / 2.0, (size.y - hgt) / 2.0, w, hgt)
-
-# 牌的位置
 func _col_card_rect(col: int, i: int) -> Rect2:
 	return Rect2(L.col_x[col], L.col_top + i * L.fans[col], L.cw, L.ch)
 
@@ -329,21 +331,114 @@ func _card_positions(state) -> Dictionary:
 	return pos
 
 # =====================================================================
-# 狀態變更（含動畫）
+# 動畫
 # =====================================================================
 func _with_anim(fn: Callable) -> void:
 	var before := _card_positions(game.state)
 	fn.call()
 	_compute_fans()
 	var after := _card_positions(game.state)
-	anim_from.clear()
+	var k := 0
 	for c in after:
 		if before.has(c) and before[c].distance_to(after[c]) > 0.5:
-			anim_from[c] = before[c]
-	anim_t = 0.0 if not anim_from.is_empty() else 1.0
+			var cur := _visual_pos(c, before[c])
+			var dist: float = cur.distance_to(after[c])
+			anims[c] = {"from": cur, "t0": clock + k * 0.035, "dur": MOVE_SEC + min(dist / 3000.0, 0.12), "flip": false, "arc": min(dist * 0.18, 46.0)}
+			k += 1
 	overlay_dismissed = false
+	_check_win()
+	_save()
 	queue_redraw()
 
+func _visual_pos(card: int, fallback: Vector2) -> Vector2:
+	if not anims.has(card):
+		return fallback
+	var a: Dictionary = anims[card]
+	var p: float = clamp((clock - a.t0) / a.dur, 0.0, 1.0)
+	return a.from.lerp(fallback, _ease_out(p))
+
+func _ease_out(p: float) -> float:
+	return 1.0 - pow(1.0 - p, 3.0)
+
+func _start_deal() -> void:
+	anims.clear()
+	var order := 0
+	var pos := _card_positions(game.state)
+	# 依發牌順序：一列一列輪流
+	var maxn := 0
+	for c in 8:
+		maxn = max(maxn, game.state.columns[c].size())
+	for i in maxn:
+		for c in 8:
+			var col: Array = game.state.columns[c]
+			if i < col.size():
+				anims[col[i]] = {"from": L.deck, "t0": clock + 0.15 + order * DEAL_STAGGER, "dur": 0.34, "flip": true, "arc": 30.0}
+				order += 1
+	for i in 4:
+		var cc: int = game.state.cells[i]
+		if cc != Cards.NONE:
+			anims[cc] = {"from": L.deck, "t0": clock + 0.15 + order * DEAL_STAGGER, "dur": 0.34, "flip": true, "arc": 30.0}
+			order += 1
+	queue_redraw()
+
+func _finish_anims() -> void:
+	anims.clear()
+
+func _anims_running() -> bool:
+	for c in anims:
+		var a: Dictionary = anims[c]
+		if clock < a.t0 + a.dur:
+			return true
+	return false
+
+## 牌目前的畫法：{pos, scale, flipx, face, active, waiting}
+func _card_visual(card: int, target: Vector2) -> Dictionary:
+	if not anims.has(card):
+		return {"pos": target, "scale": 1.0, "flipx": 1.0, "face": true, "active": false}
+	var a: Dictionary = anims[card]
+	var p: float = (clock - a.t0) / a.dur
+	if p >= 1.0:
+		return {"pos": target, "scale": 1.0, "flipx": 1.0, "face": true, "active": false}
+	if p < 0.0:
+		return {"pos": a.from, "scale": 1.0, "flipx": 1.0, "face": not a.flip, "active": true, "waiting": true}
+	var e := _ease_out(p)
+	var pos: Vector2 = a.from.lerp(target, e) - Vector2(0, a.arc * sin(PI * p))
+	var v := {"pos": pos, "scale": 1.0 + 0.07 * sin(PI * p), "flipx": 1.0, "face": true, "active": true}
+	if a.flip:
+		var fp: float = clamp((p - 0.35) / 0.5, 0.0, 1.0)
+		v.face = fp >= 0.5
+		v.flipx = max(abs(cos(PI * fp)), 0.06)
+	return v
+
+func _shake_offset(card: int) -> float:
+	var dt := clock - shake_t0
+	if dt > 0.35 or not shake_cards.has(card):
+		return 0.0
+	return sin(dt * 55.0) * 6.0 * (1.0 - dt / 0.35)
+
+func _check_win() -> void:
+	var won: bool = game.status == GameSession.Status.WON
+	if won and not _was_won:
+		_start_celebration()
+	_was_won = won
+
+func _start_celebration() -> void:
+	_was_won = true
+	celebrate_t0 = clock
+	confetti.clear()
+	var colors := [Art.BTN_CORAL, Art.BTN_GOLD, Art.BTN_TEAL, Art.MINT, Art.PAPER, Color("ff9fb0")]
+	for i in 140:
+		confetti.append({
+			"pos": Vector2(randf() * size.x, -randf() * size.y * 0.6 - 20.0),
+			"vel": Vector2(randf_range(-40, 40), randf_range(80, 220)),
+			"rot": randf() * TAU, "vr": randf_range(-6, 6),
+			"w": randf_range(6, 12), "h": randf_range(3, 7),
+			"color": colors[i % colors.size()], "sway": randf() * TAU,
+		})
+
+# =====================================================================
+# 狀態變更
+# =====================================================================
 func _do_move(m: Dictionary) -> bool:
 	var res: Dictionary = {}
 	_with_anim(func(): res = game.try_move(m))
@@ -355,6 +450,19 @@ func _do_move(m: Dictionary) -> bool:
 		_toast("無步可走：可以復原或重開")
 	return true
 
+func _reject(err: String) -> void:
+	# 被拒：選取的牌左右搖一下
+	shake_cards = []
+	if selection != null:
+		if selection.type == P.CELL:
+			shake_cards = [game.state.cells[selection.idx]]
+		else:
+			var col: Array = game.state.columns[selection.idx]
+			shake_cards = col.slice(col.size() - selection.n)
+	shake_t0 = clock
+	_toast(err if err != "" else "不能放在這裡")
+	_clear_selection()
+
 func _undo() -> void:
 	if not game.can_undo():
 		_toast("已經在最開始了")
@@ -363,8 +471,8 @@ func _undo() -> void:
 	_clear_selection()
 
 func _restart() -> void:
-	_with_anim(func(): game.restart())
-	_clear_selection()
+	game.restart()
+	_after_reset()
 	_toast("重試本題" if game.mode == GameSession.Mode.ENDGAME else "重開同一局")
 
 func _new_game() -> void:
@@ -372,25 +480,43 @@ func _new_game() -> void:
 	_after_reset()
 	_toast("新牌局 #%d" % game.seed_value)
 
-func _toggle_mode() -> void:
-	if game.mode == GameSession.Mode.CLASSIC:
+func _start_mode(endgame: bool) -> void:
+	if endgame:
 		game.start_endgame(0)
 		_toast("限步殘局：%d 步內收完所有牌" % game.move_limit)
 	else:
 		game.start_classic(_random_seed())
-		_toast("經典模式")
+		_toast("新牌局 #%d" % game.seed_value)
+	screen = Screen.GAME
 	_after_reset()
 
 func _after_reset() -> void:
 	_clear_selection()
-	anim_from.clear()
-	anim_t = 1.0
+	_was_won = false
+	confetti.clear()
+	celebrate_t0 = -100.0
 	overlay_dismissed = false
 	_relayout()
+	_start_deal()
+	_save()
 
-func _toast(t: String) -> void:
+func _go_title() -> void:
+	_finish_anims()
+	_clear_selection()
+	show_help = false
+	screen = Screen.TITLE
+	_save()
+	_relayout()
+
+func _continue() -> void:
+	screen = Screen.GAME
+	_clear_selection()
+	_relayout()
+	_start_deal()
+
+func _toast(t: String, secs := 2.6) -> void:
 	toast_text = t
-	toast_time = 2.6
+	toast_time = secs
 	queue_redraw()
 
 func _select(sel: Dictionary) -> void:
@@ -419,7 +545,6 @@ func _sel_first_card(sel: Dictionary) -> int:
 	var col: Array = game.state.columns[sel.idx]
 	return col[col.size() - sel.n]
 
-## 依選取內容與目的地組出一步；不合法回傳 {}
 func _try_build_move(sel: Dictionary, dst_type: int, dst: int) -> Dictionary:
 	var m := {}
 	if dst_type == P.FOUNDATION:
@@ -439,17 +564,15 @@ func _try_build_move(sel: Dictionary, dst_type: int, dst: int) -> Dictionary:
 		m = Rules.move(sel.type, sel.idx, P.COLUMN, dst, n)
 	return m if Rules.is_legal(game.state, m) else {}
 
-## 拿目的地時，回傳最貼切的錯誤訊息
 func _explain(sel: Dictionary, dst_type: int, dst: int) -> String:
 	var dd := dst
 	if dst_type == P.FOUNDATION:
 		dd = Cards.suit_of(_sel_first_card(sel))
-	var n: int = sel.n if dst_type == P.COLUMN else 1
 	if dst_type != P.COLUMN and sel.n > 1:
 		return "一次只能放一張到這裡"
+	var n: int = sel.n if dst_type == P.COLUMN else 1
 	return Rules.validate(game.state, Rules.move(sel.type, sel.idx, dst_type, dd, n))
 
-## 自動移動（雙擊）：先收牌區，再暫存格
 func _auto_move(sel: Dictionary) -> void:
 	if sel.n == 1:
 		var fm := _try_build_move(sel, P.FOUNDATION, 0)
@@ -461,15 +584,36 @@ func _auto_move(sel: Dictionary) -> void:
 				if game.state.cells[i] == Cards.NONE:
 					_do_move(Rules.move(P.COLUMN, sel.idx, P.CELL, i))
 					return
-	_toast("這張牌現在沒有自動去處")
-	_clear_selection()
+	_reject("這張牌現在沒有自動去處")
 
 # =====================================================================
 # 點擊判定
 # =====================================================================
-## 回傳 {"kind": "button"/"pile"/"overlay_btn", ...} 或 null
+func _overlay_visible() -> bool:
+	if show_help or screen != Screen.GAME:
+		return false
+	match game.status:
+		GameSession.Status.WON:
+			return clock - celebrate_t0 >= CELEBRATE_PANEL_DELAY
+		GameSession.Status.FAILED:
+			return true
+		GameSession.Status.STUCK:
+			return not overlay_dismissed
+	return false
+
 func _hit(p: Vector2):
-	if _overlay_active():
+	if show_help:
+		if L.has("help_close") and L.help_close.has_point(p):
+			return {"kind": "button", "id": "close_help"}
+		return {"kind": "help_bg"}
+	if screen == Screen.TITLE:
+		for b in L.title_buttons:
+			if b.rect.has_point(p):
+				return {"kind": "button", "id": b.id}
+		return null
+	if game.status == GameSession.Status.WON and not _overlay_visible():
+		return {"kind": "celebrate"}
+	if _overlay_visible():
 		for b in L.get("overlay_buttons", []):
 			if b.rect.has_point(p):
 				return {"kind": "button", "id": b.id}
@@ -484,16 +628,14 @@ func _hit(p: Vector2):
 			return {"kind": "pile", "type": P.FOUNDATION, "idx": i, "card_i": 0}
 	var half: float = L.col_gap / 2.0
 	for c in 8:
-		var x0: float = L.col_x[c] - half
-		if p.x < x0 or p.x > L.col_x[c] + L.cw + half:
+		if p.x < L.col_x[c] - half or p.x > L.col_x[c] + L.cw + half:
 			continue
 		if p.y < L.col_top - 6:
 			continue
 		var col: Array = game.state.columns[c]
 		var ci := col.size() - 1
 		for i in range(col.size() - 1, -1, -1):
-			var rr := _col_card_rect(c, i)
-			if p.y >= rr.position.y:
+			if p.y >= _col_card_rect(c, i).position.y:
 				ci = i
 				break
 		return {"kind": "pile", "type": P.COLUMN, "idx": c, "card_i": ci}
@@ -520,14 +662,21 @@ func _tap(hit) -> void:
 	if hit == null:
 		_clear_selection()
 		return
-	if hit.kind == "button":
-		_press_button(hit.id)
-		return
-	if hit.kind == "overlay":
-		if game.status == GameSession.Status.STUCK:
-			overlay_dismissed = true
+	match hit.kind:
+		"button":
+			_press_button(hit.id)
+			return
+		"help_bg":
+			return
+		"celebrate":
+			celebrate_t0 = clock - CELEBRATE_PANEL_DELAY
 			queue_redraw()
-		return
+			return
+		"overlay":
+			if game.status == GameSession.Status.STUCK:
+				overlay_dismissed = true
+				queue_redraw()
+			return
 	if game.status == GameSession.Status.WON or game.status == GameSession.Status.FAILED:
 		return
 	var now := Time.get_ticks_msec() / 1000.0
@@ -538,14 +687,15 @@ func _tap(hit) -> void:
 	if selection == null:
 		var src := _source_from_hit(hit)
 		if src.has("error"):
+			shake_cards = game.state.columns[hit.idx].slice(max(hit.card_i, 0)) if hit.type == P.COLUMN else []
+			shake_t0 = clock
 			_toast(src.error)
 		elif not src.is_empty():
 			_select(src)
 		return
-	# 已選取：同一處再點 → 雙擊自動移動或取消
 	if hit.type == selection.type and hit.idx == selection.idx:
 		if is_double:
-			_auto_move({"type": selection.type, "idx": selection.idx, "n": 1} if selection.type == P.CELL else {"type": P.COLUMN, "idx": selection.idx, "n": 1})
+			_auto_move({"type": selection.type, "idx": selection.idx, "n": 1})
 		else:
 			var src2 := _source_from_hit(hit)
 			if not src2.is_empty() and not src2.has("error") and src2.n != selection.n:
@@ -558,40 +708,42 @@ func _tap(hit) -> void:
 		_do_move(m)
 		last_tap_key = ""
 		return
-	# 不能放：若點到的是另一個可拿的牌，就改選它
 	var src3 := _source_from_hit(hit)
 	var err := _explain(selection, hit.type, hit.idx)
 	if hit.type != P.FOUNDATION and not src3.is_empty() and not src3.has("error"):
 		_select(src3)
 		return
-	_toast(err if err != "" else "不能放在這裡")
-	_clear_selection()
+	_reject(err)
 
 func _press_button(id: String) -> void:
 	match id:
 		"undo": _undo()
 		"restart": _restart()
 		"new": _new_game()
-		"mode": _toggle_mode()
+		"home": _go_title()
 		"help":
-			show_help = not show_help
-			help_scroll = 0.0
+			show_help = true
 			queue_redraw()
 		"hint":
-			_toast(Puzzles.info(game.puzzle_index).hint)
-			toast_time = 6.0
+			_toast(Puzzles.info(game.puzzle_index).hint, 6.0)
 		"close_help":
 			show_help = false
 			queue_redraw()
+		"title_classic": _start_mode(false)
+		"title_endgame": _start_mode(true)
+		"title_continue": _continue()
+		"title_help":
+			show_help = true
+			queue_redraw()
 		"overlay_new": _new_game()
 		"overlay_restart": _restart()
-		"overlay_undo": _undo()
+		"overlay_undo":
+			_undo()
 		"overlay_close":
 			overlay_dismissed = true
 			queue_redraw()
-		"overlay_classic":
-			game.start_classic(_random_seed())
-			_after_reset()
+		"overlay_home": _go_title()
+		"overlay_classic": _start_mode(false)
 
 # =====================================================================
 # 輸入
@@ -600,41 +752,36 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			grab_focus()
-			if show_help:
-				var hb = _hit_help(event.position)
-				if hb != "":
-					_press_button(hb)
-				else:
-					show_help = false
-					queue_redraw()
-				return
 			pressing = true
 			press_pos = event.position
 			press_hit = _hit(event.position)
+			pressed_button = press_hit.id if press_hit != null and press_hit.kind == "button" else ""
 			dragging = false
+			queue_redraw()
 		elif pressing:
 			pressing = false
+			pressed_button = ""
 			if dragging:
 				dragging = false
 				var hit = _hit(event.position)
 				if selection != null and hit != null and hit.kind == "pile" and not (hit.type == selection.type and hit.idx == selection.idx):
 					var m := _try_build_move(selection, hit.type, hit.idx)
 					if not m.is_empty():
+						# 拖放：從放開的位置飛回定位
 						_do_move(m)
 					else:
-						var err := _explain(selection, hit.type, hit.idx)
-						_toast(err if err != "" else "不能放在這裡")
-						_clear_selection()
+						_reject(_explain(selection, hit.type, hit.idx))
 				else:
 					_clear_selection()
-				queue_redraw()
 			else:
 				_tap(press_hit)
+			queue_redraw()
 		accept_event()
 	elif event is InputEventMouseMotion and pressing:
-		if not dragging and event.position.distance_to(press_pos) > DRAG_THRESHOLD and press_hit != null and press_hit.get("kind") == "pile" and not _overlay_active():
+		if screen == Screen.GAME and not dragging and event.position.distance_to(press_pos) > DRAG_THRESHOLD and press_hit != null and press_hit.get("kind") == "pile":
 			var src := _source_from_hit(press_hit)
 			if not src.is_empty() and not src.has("error") and game.status == GameSession.Status.PLAYING:
+				_finish_anims()
 				_select(src)
 				dragging = true
 		if dragging:
@@ -647,9 +794,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	var k: int = event.keycode
 	var handled := true
-	if show_help and (k == KEY_ESCAPE or k == KEY_SLASH or k == KEY_F1 or k == KEY_QUESTION):
-		show_help = false
-		queue_redraw()
+	if show_help:
+		if k in [KEY_ESCAPE, KEY_SLASH, KEY_F1, KEY_QUESTION, KEY_ENTER, KEY_SPACE]:
+			show_help = false
+			queue_redraw()
+	elif screen == Screen.TITLE:
+		if k == KEY_ENTER or k == KEY_SPACE or k == KEY_KP_ENTER:
+			_start_mode(false)
+		elif k == KEY_P or k == KEY_M:
+			_start_mode(true)
+		elif k == KEY_C and _has_continue():
+			_continue()
+		elif k == KEY_F1 or k == KEY_SLASH or k == KEY_QUESTION:
+			show_help = true
+			queue_redraw()
+		else:
+			handled = false
 	elif k >= KEY_1 and k <= KEY_8:
 		_key_pile(P.COLUMN, k - KEY_1)
 	elif k >= KEY_KP_1 and k <= KEY_KP_8:
@@ -657,15 +817,21 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif k in [KEY_A, KEY_S, KEY_D, KEY_F]:
 		_key_pile(P.CELL, [KEY_A, KEY_S, KEY_D, KEY_F].find(k))
 	elif k == KEY_SPACE or k == KEY_ENTER or k == KEY_KP_ENTER:
-		if selection != null:
+		if game.status == GameSession.Status.WON and not _overlay_visible():
+			celebrate_t0 = clock - CELEBRATE_PANEL_DELAY
+		elif selection != null:
 			var m := _try_build_move(selection, P.FOUNDATION, 0)
 			if m.is_empty():
-				_toast(_explain(selection, P.FOUNDATION, 0))
-				_clear_selection()
+				_reject(_explain(selection, P.FOUNDATION, 0))
 			else:
 				_do_move(m)
 	elif k == KEY_ESCAPE:
-		_clear_selection()
+		if selection != null:
+			_clear_selection()
+		else:
+			_go_title()
+	elif k == KEY_Q:
+		_go_title()
 	elif k == KEY_Z or k == KEY_BACKSPACE:
 		_undo()
 	elif k == KEY_R:
@@ -674,7 +840,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if game.mode == GameSession.Mode.CLASSIC:
 			_new_game()
 	elif k == KEY_M:
-		_toggle_mode()
+		_start_mode(game.mode == GameSession.Mode.CLASSIC)
 	elif k == KEY_H:
 		if game.mode == GameSession.Mode.ENDGAME:
 			_press_button("hint")
@@ -686,7 +852,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if handled:
 		get_viewport().set_input_as_handled()
 
-## 鍵盤：先按來源（1–8 欄 / A S D F 暫存格），再按目的地；欄會自動選可搬的最長牌串
 func _key_pile(t: int, idx: int) -> void:
 	if game.status != GameSession.Status.PLAYING and game.status != GameSession.Status.STUCK:
 		return
@@ -702,7 +867,6 @@ func _key_pile(t: int, idx: int) -> void:
 			_select(src)
 		return
 	if selection.type == t and selection.idx == idx:
-		# 同一欄再按一次：縮成只拿最上面一張
 		if t == P.COLUMN and selection.n > 1:
 			_select({"type": t, "idx": idx, "n": 1})
 		else:
@@ -710,8 +874,7 @@ func _key_pile(t: int, idx: int) -> void:
 		return
 	var m := _try_build_move(selection, t, idx)
 	if m.is_empty():
-		_toast(_explain(selection, t, idx))
-		_clear_selection()
+		_reject(_explain(selection, t, idx))
 	else:
 		_do_move(m)
 
@@ -719,32 +882,34 @@ func _key_pile(t: int, idx: int) -> void:
 # 每幀
 # =====================================================================
 func _process(delta: float) -> void:
-	var need := false
-	if anim_t < 1.0:
-		anim_t = min(1.0, anim_t + delta / ANIM_SEC)
+	clock += delta
+	var need := screen == Screen.TITLE or show_help
+	if _anims_running() or selection != null or clock - shake_t0 < 0.4:
 		need = true
 	if toast_time > 0.0:
 		toast_time -= delta
+		need = true
+	if not confetti.is_empty():
+		need = true
+		var alive: Array = []
+		for c in confetti:
+			c.vel.y = min(c.vel.y + 120.0 * delta, 260.0)
+			c.pos += Vector2(c.vel.x + sin(clock * 3.0 + c.sway) * 30.0, c.vel.y) * delta
+			c.rot += c.vr * delta
+			if c.pos.y < size.y + 30 and clock - celebrate_t0 < 7.0:
+				alive.append(c)
+		confetti = alive
+	if game.status == GameSession.Status.WON and clock - celebrate_t0 < CELEBRATE_PANEL_DELAY + 0.6:
 		need = true
 	if need:
 		queue_redraw()
 	if shot_path != "":
 		shot_frames += 1
-		if shot_frames == 8:
+		if shot_frames == shot_wait:
 			var img := get_viewport().get_texture().get_image()
 			img.save_png(shot_path)
 			print("screenshot saved: ", shot_path, " ", img.get_size())
 			get_tree().quit()
-
-func _overlay_active() -> bool:
-	if show_help:
-		return false
-	match game.status:
-		GameSession.Status.WON, GameSession.Status.FAILED:
-			return true
-		GameSession.Status.STUCK:
-			return not overlay_dismissed
-	return false
 
 # =====================================================================
 # 繪製
@@ -752,107 +917,102 @@ func _overlay_active() -> bool:
 func _draw() -> void:
 	if L.is_empty():
 		return
-	_draw_background()
-	if L.portrait:
-		_draw_header_portrait()
+	if screen == Screen.TITLE:
+		_draw_title()
 	else:
-		_draw_sidebar()
-	_draw_slots()
-	_draw_columns()
-	_draw_buttons()
-	_draw_drag()
-	_draw_toast()
-	if _overlay_active():
-		_draw_overlay()
+		_draw_game()
 	if show_help:
 		_draw_help()
 	_publish_web_debug()
 
-## 網頁版：把盤面摘要與排版座標放到 window.__paperCove，供自動化試玩測試讀取（不影響遊戲）
-func _publish_web_debug() -> void:
-	if not OS.has_feature("web"):
-		return
-	var r2a := func(r: Rect2) -> Array: return [r.position.x, r.position.y, r.size.x, r.size.y]
-	var cols: Array = []
-	for c in 8:
-		var rects: Array = []
-		for i in game.state.columns[c].size():
-			rects.append(r2a.call(_col_card_rect(c, i)))
-		cols.append({"x": L.col_x[c], "cards": game.state.columns[c].map(func(x): return Cards.code_of(x)), "rects": rects})
-	var d := {
-		"viewport": [size.x, size.y],
-		"portrait": L.portrait,
-		"mode": "endgame" if game.mode == GameSession.Mode.ENDGAME else "classic",
-		"status": ["playing", "won", "failed", "stuck"][game.status],
-		"moves": game.moves_used(),
-		"cardsLeft": game.state.cards_left(),
-		"selection": selection,
-		"toast": toast_text if toast_time > 0 else "",
-		"cells": L.cells.map(r2a),
-		"founds": L.founds.map(r2a),
-		"columns": cols,
-		"buttons": L.buttons.map(func(b): return {"id": b.id, "rect": r2a.call(b.rect)}),
-		"overlayButtons": L.get("overlay_buttons", []).map(func(b): return {"id": b.id, "rect": r2a.call(b.rect)}) if _overlay_active() else [],
-	}
-	JavaScriptBridge.eval("window.__paperCove = " + JSON.stringify(d) + ";", true)
+# ---------------------------------------------------------------- 標題畫面
+func _draw_title() -> void:
+	Art.title_background(self, size, clock)
+	# 扇形展開的幾張牌（緩慢擺動）
+	var fan := [Cards.make(0, 1), Cards.make(1, 13), Cards.make(2, 12), Cards.make(3, 11), Cards.make(1, 10)]
+	var cw: float = max(L.fan_cw, 30.0)
+	var ch := cw * 1.42
+	var n := fan.size()
+	for i in n:
+		var a := (i - (n - 1) / 2.0) * 0.2 + sin(clock * 0.9) * 0.02
+		var pivot: Vector2 = L.fan_c + Vector2(0, ch * 0.9)
+		var center := pivot + Vector2(sin(a), -cos(a)) * ch * 0.95
+		draw_set_transform(center + Vector2(0, sin(clock * 1.6 + i) * 2.0), a, Vector2.ONE)
+		if i == n - 1:
+			Art.card_back(self, Rect2(-cw / 2, -ch / 2, cw, ch))
+		else:
+			Art.card_face(self, Rect2(-cw / 2, -ch / 2, cw, ch), fan[i])
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+	Art.logo(self, L.logo_c, L.logo_fs, clock)
+	for b in L.title_buttons:
+		var st := _button_style(b.id)
+		var fs := 22 if L.portrait else int(clamp(b.rect.size.y * 0.32, 18, 26))
+		Art.chunky_button(self, b.rect, st.color, st.label, st.icon, pressed_button == b.id, true, fs, st.get("sub", ""), st.get("dark", false))
+	var foot := "工作名 · 原型 v0.2"
+	Art.text(self, foot, Vector2(L.safe.position.x, L.safe.end.y - 12), 11, Color(1, 1, 1, 0.65), null, HORIZONTAL_ALIGNMENT_CENTER, L.safe.size.x)
 
-func _draw_background() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), C_SEA)
-	# 海灣波紋：以正弦曲線畫出淡淡的水紋（原創圖樣）
-	var rows := int(size.y / 46.0) + 2
-	for r in rows:
-		var y := r * 46.0 + 20.0
-		var pts := PackedVector2Array()
-		var x := 0.0
-		while x <= size.x + 20:
-			pts.append(Vector2(x, y + sin(x / 38.0 + r * 1.7) * 4.0))
-			x += 10.0
-		draw_polyline(pts, C_WAVE, 1.5, true)
+# ---------------------------------------------------------------- 牌桌
+func _draw_game() -> void:
+	Art.table_background(self, size)
 	if L.portrait:
-		draw_rect(Rect2(0, L.bottom_bar.position.y - 4, size.x, size.y - L.bottom_bar.position.y + 4), C_SEA_DEEP)
+		_draw_hud_portrait()
 	else:
-		draw_rect(Rect2(0, 0, L.sidebar.end.x + 8, size.y), C_SEA_DEEP)
-
-func _text(t: String, pos: Vector2, fs: int, color: Color, bold := false, align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0) -> void:
-	draw_string(font_bold if bold else font_regular, pos, t, align, width, fs, color)
+		_draw_sidebar()
+	_draw_slots()
+	var flying: Array = []
+	_draw_columns(flying)
+	_draw_flying(flying)
+	_draw_drag()
+	_draw_buttons()
+	_draw_toast()
+	_draw_celebration()
+	if _overlay_visible():
+		_draw_overlay()
 
 func _status_line() -> String:
 	if game.mode == GameSession.Mode.ENDGAME:
 		return "剩 %d／%d 步" % [max(game.moves_remaining(), 0), game.move_limit]
 	return "步數 %d" % game.moves_used()
 
-func _draw_header_portrait() -> void:
-	var r: Rect2 = L.header
-	_text("紙灣接龍", r.position + Vector2(2, 26), 22, C_TEXT_LIGHT, true)
-	var mode_t := "限步殘局" if game.mode == GameSession.Mode.ENDGAME else "經典 #%d" % game.seed_value
-	_text(mode_t, r.position + Vector2(2, 52), 14, C_TEXT_DIM)
-	# 右側：步數
+func _draw_hud_portrait() -> void:
+	var r: Rect2 = L.hud
+	Art.soft_shadow(self, r, 16, 0.25, 6.0, Vector2(0, 3))
+	Art.rounded(self, r, Art.PAPER, 16, 1.5, Art.PAPER_EDGE)
+	var endg: bool = game.mode == GameSession.Mode.ENDGAME
+	var title := "限步殘局" if endg else "經典模式"
+	var sub: String = Puzzles.info(game.puzzle_index).title if endg else "牌局 #%d · 剩 %d 張" % [game.seed_value, game.state.cards_left()]
+	var tx := r.position.x + 58
+	Art.text(self, title, Vector2(tx, r.position.y + 24), 17, Art.NAVY, Art.font_round)
+	Art.text(self, sub, Vector2(tx, r.position.y + 43), 11, Color(Art.INK, 0.7), null, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 58 - 112)
+	# 右側步數膠囊
 	var st := _status_line()
-	var col := C_GOLD if game.mode == GameSession.Mode.ENDGAME and game.moves_remaining() <= 1 else C_TEXT_LIGHT
-	_text(st, Vector2(r.position.x, r.position.y + 28), 20, col, true, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x)
-	var sub := "剩 %d 張待收" % game.state.cards_left()
-	if game.mode == GameSession.Mode.ENDGAME:
-		sub = Puzzles.info(game.puzzle_index).title
-	_text(sub, Vector2(r.position.x, r.position.y + 52), 13, C_TEXT_DIM, false, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x)
+	var pw: float = Art.text_width(st, 16, Art.font_round) + 26
+	var pill := Rect2(r.end.x - pw - 8, r.position.y + 11, pw, 32)
+	var warn := endg and game.moves_remaining() <= 1
+	Art.rounded(self, pill, Art.CORAL if warn else Art.NAVY, 16)
+	Art.text(self, st, Vector2(pill.position.x, pill.position.y + 22), 16, Art.GOLD if not warn else Art.PAPER, Art.font_round, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x)
 
 func _draw_sidebar() -> void:
 	var r: Rect2 = L.sidebar
-	_text("紙灣接龍", r.position + Vector2(0, 30), 28, C_TEXT_LIGHT, true)
-	var mode_t := "限步殘局" if game.mode == GameSession.Mode.ENDGAME else "經典模式"
-	_text(mode_t, r.position + Vector2(0, 62), 16, C_MINT, true)
-	if game.mode == GameSession.Mode.ENDGAME:
-		_text(Puzzles.info(game.puzzle_index).title, r.position + Vector2(0, 88), 14, C_TEXT_DIM, false, HORIZONTAL_ALIGNMENT_LEFT, r.size.x)
-	else:
-		_text("牌局 #%d" % game.seed_value, r.position + Vector2(0, 88), 14, C_TEXT_DIM)
-	var col := C_GOLD if game.mode == GameSession.Mode.ENDGAME and game.moves_remaining() <= 1 else C_TEXT_LIGHT
-	_text(_status_line(), r.position + Vector2(0, 128), 26, col, true)
-	_text("剩 %d 張待收" % game.state.cards_left(), r.position + Vector2(0, 156), 14, C_TEXT_DIM)
-	var ky: float = max(r.end.y - 112.0, L.tips_y)
-	var tips := ["鍵盤：1–8 選欄、A S D F 暫存格", "空白鍵收牌、Esc 取消", "滑鼠：點選或拖曳；雙擊自動收牌"]
-	if ky + 90.0 <= r.end.y:
+	Art.soft_shadow(self, r, 22, 0.3, 10.0, Vector2(0, 5))
+	Art.rounded(self, r, Art.PAPER, 22, 2, Art.PAPER_EDGE)
+	var fs: int = int(clamp(r.size.x / 5.2, 26, 46))
+	var font := Art.font_round
+	var t := "紙灣接龍"
+	var tw := Art.text_width(t, fs, font)
+	Art.text_outlined(self, t, Vector2(r.position.x + (r.size.x - tw) / 2, r.position.y + fs + 14), fs, Color("fff8e8"), Art.NAVY, int(fs * 0.2), font)
+	var endg: bool = game.mode == GameSession.Mode.ENDGAME
+	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + fs + 44), r.size.x * 0.62, 26, Art.BTN_TEAL if endg else Art.BTN_CORAL, "限步殘局" if endg else "經典模式", 14)
+	var sub: String = Puzzles.info(game.puzzle_index).title if endg else "牌局 #%d" % game.seed_value
+	Art.text(self, sub, Vector2(r.position.x, r.position.y + fs + 88), 13, Color(Art.INK, 0.7), null, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	var warn := endg and game.moves_remaining() <= 1
+	Art.text(self, _status_line(), Vector2(r.position.x, r.position.y + fs + 122), 26, Art.CORAL if warn else Art.NAVY, font, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	Art.text(self, "剩 %d 張待收" % game.state.cards_left(), Vector2(r.position.x, r.position.y + fs + 144), 12, Color(Art.INK, 0.6), null, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	var ky: float = max(r.end.y - 84.0, L.tips_y)
+	if ky + 70.0 <= r.end.y:
+		var tips := ["1–8 選欄 · A S D F 暫存格", "空白鍵收牌 · Esc 取消", "可點選、拖曳，雙擊自動收牌"]
 		for i in tips.size():
-			_text(tips[i], Vector2(r.position.x, ky + i * 22.0), 12, C_TEXT_DIM, false, HORIZONTAL_ALIGNMENT_LEFT, r.size.x)
-		_text("工作名 · 原型 v0.1", Vector2(r.position.x, r.end.y - 6), 11, Color(1, 1, 1, 0.35))
+			Art.text(self, tips[i], Vector2(r.position.x, ky + i * 20.0), 12, Color(Art.INK, 0.55), null, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 
 func _is_target(t: int, idx: int) -> bool:
 	for x in legal_targets:
@@ -860,37 +1020,76 @@ func _is_target(t: int, idx: int) -> bool:
 			return true
 	return false
 
-func _draw_slot(rect: Rect2, label: String, highlight: bool, suit := -1) -> void:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = C_SLOT if not highlight else Color(C_MINT, 0.25)
-	sb.border_color = C_SLOT_LINE if not highlight else C_MINT
-	sb.set_border_width_all(2 if highlight else 1)
-	sb.set_corner_radius_all(int(L.cw * 0.12))
-	draw_style_box(sb, rect)
+func _pulse() -> float:
+	return 0.55 + 0.45 * sin(clock * 6.0)
+
+func _draw_slot(rect: Rect2, label: String, highlight: bool, suit := -1, foundation := false) -> void:
+	var rad: float = L.cw * 0.13
+	Art.rounded(self, rect, Color(0.02, 0.15, 0.2, 0.22) if foundation else Color(1, 1, 1, 0.08), rad)
+	if highlight:
+		Art.rounded(self, rect, Color(Art.MINT, 0.22 * _pulse()), rad)
+		Art.dashed_rect(self, rect.grow(-2), Color(Art.MINT, 0.6 + 0.4 * _pulse()), 2.5, 6.0, clock * 18.0)
+	else:
+		Art.dashed_rect(self, rect.grow(-2), Color(1, 1, 1, 0.38), 1.5, 5.0)
 	if suit >= 0:
-		Suits.draw(self, suit, rect.get_center() - Vector2(0, rect.size.y * 0.06), rect.size.x * 0.42, Color(1, 1, 1, 0.22))
+		Suits.draw(self, suit, rect.get_center() - Vector2(0, rect.size.y * 0.06), rect.size.x * 0.44, Color(1, 1, 1, 0.26))
 	if label != "":
 		var fs := int(clamp(L.cw * 0.22, 10, 15))
-		_text(label, Vector2(rect.position.x, rect.end.y - fs * 0.6), fs, Color(1, 1, 1, 0.45), false, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+		Art.text(self, label, Vector2(rect.position.x, rect.end.y - fs * 0.6), fs, Color(1, 1, 1, 0.6), null, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
+
+func _draw_card(card: int, pos: Vector2, selected := false, v: Dictionary = {}) -> void:
+	var sc: float = v.get("scale", 1.0)
+	var fx: float = v.get("flipx", 1.0)
+	var face: bool = v.get("face", true)
+	var cs := Vector2(L.cw, L.ch)
+	var center := pos + cs / 2.0
+	if selected:
+		Art.rounded(self, Rect2(pos, cs).grow(4), Color(Art.GOLD, 0.35 + 0.25 * _pulse()), L.cw * 0.16)
+	draw_set_transform(center, 0, Vector2(sc * fx, sc))
+	var r := Rect2(-cs / 2.0, cs)
+	if face:
+		Art.card_face(self, r, card, selected)
+	else:
+		Art.card_back(self, r)
+	draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_slots() -> void:
 	var keys := ["A", "S", "D", "F"]
 	for i in 4:
 		_draw_slot(L.cells[i], "暫存" if L.portrait else "暫存 " + keys[i], _is_target(P.CELL, i))
+	for s in 4:
+		_draw_slot(L.founds[s], "A", _is_target(P.FOUNDATION, s), s, true)
+	var flying: Array = []
+	for i in 4:
 		var c: int = game.state.cells[i]
 		if c != Cards.NONE and not _is_dragged(P.CELL, i, 0):
-			var sel: bool = selection != null and selection.type == P.CELL and selection.idx == i
-			_draw_card(c, _anim_pos(c, L.cells[i].position), sel)
+			var v := _card_visual(c, L.cells[i].position)
+			if v.active:
+				flying.append([c, v, false])
+			else:
+				var sel: bool = selection != null and selection.type == P.CELL and selection.idx == i
+				_draw_card(c, L.cells[i].position + Vector2(_shake_offset(c), -3.0 if sel else 0.0), sel)
+	var won: bool = game.status == GameSession.Status.WON
 	for s in 4:
-		_draw_slot(L.founds[s], "A", _is_target(P.FOUNDATION, s), s)
 		var r: int = game.state.foundations[s]
 		if r > 1:
-			_draw_card(Cards.make(s, r - 1), L.founds[s].position, false)
+			_draw_card(Cards.make(s, r - 1), L.founds[s].position)
 		if r > 0:
 			var c2 := Cards.make(s, r)
-			_draw_card(c2, _anim_pos(c2, L.founds[s].position), false)
+			var v2 := _card_visual(c2, L.founds[s].position)
+			if v2.active:
+				flying.append([c2, v2, false])
+			else:
+				var hop := 0.0
+				if won:
+					var dt := clock - celebrate_t0 - s * 0.12
+					if dt > 0.0 and dt < 1.4:
+						hop = -abs(sin(dt * 9.0)) * 14.0 * (1.0 - dt / 1.4)
+				_draw_card(c2, L.founds[s].position + Vector2(0, hop))
+	L.slot_flying = flying
 
-func _draw_columns() -> void:
+func _draw_columns(flying: Array) -> void:
+	flying.append_array(L.get("slot_flying", []))
 	for c in 8:
 		var base := Rect2(L.col_x[c], L.col_top, L.cw, L.ch)
 		var col: Array = game.state.columns[c]
@@ -898,18 +1097,38 @@ func _draw_columns() -> void:
 			_draw_slot(base, str(c + 1) if not L.portrait else "", _is_target(P.COLUMN, c))
 		elif _is_target(P.COLUMN, c):
 			var last := _col_card_rect(c, col.size() - 1)
-			draw_rect(Rect2(last.position.x - 3, last.position.y - 3, last.size.x + 6, last.size.y + 6), Color(C_MINT, 0.9), false, 3.0)
+			Art.rounded(self, last.grow(5), Color(Art.MINT, 0.25 + 0.35 * _pulse()), L.cw * 0.18)
 		if not L.portrait:
-			_text(str(c + 1), Vector2(L.col_x[c], L.col_bottom + 30), 13, Color(1, 1, 1, 0.3), false, HORIZONTAL_ALIGNMENT_CENTER, L.cw)
+			Art.text(self, str(c + 1), Vector2(L.col_x[c], L.col_bottom + 30), 13, Color(1, 1, 1, 0.35), null, HORIZONTAL_ALIGNMENT_CENTER, L.cw)
 		for i in col.size():
 			if _is_dragged(P.COLUMN, c, i):
 				continue
 			var rr := _col_card_rect(c, i)
+			var v := _card_visual(col[i], rr.position)
+			if v.active:
+				flying.append([col[i], v, false])
+				continue
 			var sel: bool = selection != null and selection.type == P.COLUMN and selection.idx == c and i >= col.size() - selection.n
-			var pos := _anim_pos(col[i], rr.position)
-			if sel:
-				pos.y -= 3.0
+			var pos := rr.position + Vector2(_shake_offset(col[i]), -4.0 if sel else 0.0)
 			_draw_card(col[i], pos, sel)
+
+func _draw_flying(flying: Array) -> void:
+	# 等待中的發牌：畫成一疊牌背
+	var waiting := 0
+	for f in flying:
+		if f[1].get("waiting", false):
+			waiting += 1
+	for i in min(waiting, 6):
+		_draw_card(0, L.deck + Vector2(0, -i * 1.5), false, {"face": false})
+	flying.sort_custom(func(a, b): return anims[a[0]].t0 < anims[b[0]].t0)
+	for f in flying:
+		if f[1].get("waiting", false):
+			continue
+		var v: Dictionary = f[1]
+		# 飛行中的牌：陰影拉遠
+		var cs := Vector2(L.cw, L.ch)
+		Art.rounded(self, Rect2(v.pos + Vector2(4, 10), cs), Color(0.02, 0.1, 0.14, 0.18), L.cw * 0.13)
+		_draw_card(f[0], v.pos, false, v)
 
 func _is_dragged(t: int, idx: int, i: int) -> bool:
 	if not dragging or selection == null:
@@ -924,133 +1143,109 @@ func _draw_drag() -> void:
 	if not dragging or selection == null:
 		return
 	var off := drag_pos - press_pos
+	var v := {"scale": 1.06}
 	if selection.type == P.CELL:
-		_draw_card(game.state.cells[selection.idx], L.cells[selection.idx].position + off, true)
+		_draw_card(game.state.cells[selection.idx], L.cells[selection.idx].position + off, true, v)
 	else:
 		var col: Array = game.state.columns[selection.idx]
 		for i in range(col.size() - selection.n, col.size()):
-			_draw_card(col[i], _col_card_rect(selection.idx, i).position + off, true)
-
-func _anim_pos(card: int, target: Vector2) -> Vector2:
-	if anim_t >= 1.0 or not anim_from.has(card):
-		return target
-	var t := 1.0 - pow(1.0 - anim_t, 3.0)
-	return anim_from[card].lerp(target, t)
-
-func _draw_card(card: int, pos: Vector2, selected: bool) -> void:
-	var cw: float = L.cw
-	var ch: float = L.ch
-	var rect := Rect2(pos, Vector2(cw, ch))
-	var sb := _style_card_sel if selected else _style_card
-	sb.set_corner_radius_all(int(cw * 0.12))
-	sb.set_border_width_all(3 if selected else 1)
-	draw_style_box(sb, rect)
-	var color := C_CORAL if Cards.is_red(card) else C_INK
-	var rank: String = Cards.RANK_LABELS[Cards.rank_of(card) - 1]
-	var suit := Cards.suit_of(card)
-	# 左上角：大字點數（疊牌時露出的那一截就看得清楚）
-	var fs := int(clamp(cw * 0.40, 13, 34))
-	var tx := pos.x + cw * 0.08
-	if rank == "10":
-		_text(rank, Vector2(tx - cw * 0.03, pos.y + fs * 0.98), int(fs * 0.86), color, true)
-	else:
-		_text(rank, Vector2(tx, pos.y + fs * 0.98), fs, color, true)
-	# 右上角小花色
-	var ss := cw * 0.30
-	Suits.draw(self, suit, Vector2(pos.x + cw - ss * 0.62 - cw * 0.04, pos.y + fs * 0.62), ss, color)
-	# 中央：大花色＋紙紋飾線
-	var mid := pos + Vector2(cw * 0.5, ch * 0.62)
-	if Cards.rank_of(card) >= 11:
-		# 人頭牌：以同心圓章紋與字母做出本作自己的樣式
-		draw_arc(mid, cw * 0.30, 0, TAU, 32, Color(color, 0.5), 1.5, true)
-		draw_arc(mid, cw * 0.36, 0, TAU, 32, Color(color, 0.25), 1.0, true)
-		Suits.draw(self, suit, mid, cw * 0.34, color)
-	else:
-		Suits.draw(self, suit, mid, cw * 0.46, color)
-	# 底部一條海浪細線，作為本作牌面的識別
-	var wy := pos.y + ch - ch * 0.1
-	var pts := PackedVector2Array()
-	var steps := 12
-	for k in steps + 1:
-		var x := pos.x + cw * 0.15 + (cw * 0.7) * k / steps
-		pts.append(Vector2(x, wy + sin(k * PI / 3.0) * 1.6))
-	draw_polyline(pts, Color(color, 0.28), 1.2, true)
+			_draw_card(col[i], _col_card_rect(selection.idx, i).position + off, true, v)
 
 func _draw_buttons() -> void:
+	if L.portrait:
+		Art.rounded(self, L.bottom_bar.grow_individual(0, 0, 0, 40), Color(0.03, 0.15, 0.2, 0.35), 0)
 	for b in L.buttons:
-		var r: Rect2 = b.rect
+		var st := _button_style(b.id)
 		var disabled: bool = b.id == "undo" and not game.can_undo()
-		draw_style_box(_style_btn, r)
-		var c := C_TEXT_LIGHT if not disabled else Color(1, 1, 1, 0.3)
-		if L.portrait:
-			_text(_button_label(b.id), Vector2(r.position.x, r.position.y + r.size.y / 2 + 7), 17, c, true, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+		var pressed: bool = pressed_button == b.id
+		if L.portrait and b.id == "home":
+			Art.chunky_button(self, b.rect, st.color, "", "home", pressed, true, 14)
+			Art.icon(self, "home", b.rect.get_center() - Vector2(0, 2 if not pressed else 0), 22, Art.PAPER)
+		elif L.portrait:
+			Art.chunky_button(self, b.rect, st.color, st.label, st.icon, pressed, not disabled, 20, "", st.get("dark", false))
 		else:
-			_text(_button_caption(b.id), Vector2(r.position.x + 14, r.position.y + r.size.y / 2 + 6), 16, c, true)
+			Art.chunky_button(self, b.rect, st.color, st.label, st.icon, pressed, not disabled, 18, "鍵盤 " + st.get("key", ""), st.get("dark", false))
 
 func _draw_toast() -> void:
 	if toast_time <= 0.0 or toast_text == "":
 		return
 	var a: float = clamp(toast_time / 0.4, 0.0, 1.0)
 	var r: Rect2 = L.toast_rect
-	var fs := 14
-	var tw := font_regular.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var w: float = min(r.size.x, tw + 32)
-	var box := Rect2(r.position.x + (r.size.x - w) / 2.0, r.position.y, w, r.size.y)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.09, 0.15, 0.17, 0.92 * a)
-	sb.set_corner_radius_all(int(r.size.y / 2))
-	draw_style_box(sb, box)
-	# 長訊息自動縮字
+	var fs := 15
+	var w: float = min(r.size.x, Art.text_width(toast_text, fs) + 40)
 	var fs2 := fs
-	while fs2 > 10 and font_regular.get_string_size(toast_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2).x > w - 20:
+	while fs2 > 10 and Art.text_width(toast_text, fs2) > w - 28:
 		fs2 -= 1
-	_text(toast_text, Vector2(box.position.x, box.position.y + box.size.y / 2 + fs2 * 0.36), fs2, Color(C_TEXT_LIGHT, a), false, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+	var box := Rect2(r.position.x + (r.size.x - w) / 2.0, r.position.y + (1.0 - a) * 8.0, w, r.size.y)
+	Art.rounded(self, Rect2(box.position + Vector2(0, 3), box.size), Color(0, 0, 0, 0.2 * a), r.size.y / 2)
+	Art.rounded(self, box, Color(Art.NAVY, 0.95 * a), r.size.y / 2, 2, Color(Art.GOLD, 0.6 * a))
+	Art.text(self, toast_text, Vector2(box.position.x, box.position.y + box.size.y / 2 + fs2 * 0.36), fs2, Color(TEXT_LIGHT, a), null, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+
+func _draw_celebration() -> void:
+	if game.status != GameSession.Status.WON:
+		return
+	var dt := clock - celebrate_t0
+	for c in confetti:
+		draw_set_transform(c.pos, c.rot, Vector2(1.0, abs(cos(c.rot * 1.7)) + 0.2))
+		draw_rect(Rect2(-c.w / 2, -c.h / 2, c.w, c.h), c.color)
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
+	if dt < CELEBRATE_PANEL_DELAY + 0.3:
+		var p: float = clamp(dt / 0.45, 0.0, 1.0)
+		var s := 1.0 + 0.25 * sin(PI * p) if p < 1.0 else 1.0
+		s *= _ease_out(p)
+		var fade: float = clamp((CELEBRATE_PANEL_DELAY + 0.3 - dt) / 0.3, 0.0, 1.0)
+		var c := Vector2(size.x / 2, size.y * 0.42)
+		draw_set_transform(c, sin(clock * 3.0) * 0.03, Vector2(s, s))
+		var fs := int(min(size.x * 0.16, 90))
+		var t := "收完了！" if game.mode == GameSession.Mode.ENDGAME else "通關！"
+		Art.glow(self, Vector2.ZERO, fs * 2.2, Color(1, 0.9, 0.5, 0.55 * fade), 18)
+		var tw := Art.text_width(t, fs, Art.font_round)
+		Art.text_outlined(self, t, Vector2(-tw / 2, fs * 0.35), fs, Color(Art.GOLD, fade), Color(Art.NAVY, fade), int(fs * 0.2), Art.font_round)
+		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_overlay() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.45))
-	var r: Rect2 = L.overlay
-	draw_style_box(_style_panel, r)
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.45))
+	var w: float = min(size.x - 36.0, 380.0)
+	var r := Rect2((size.x - w) / 2.0, (size.y - 236.0) / 2.0, w, 236.0)
+	Art.paper_panel(self, r)
 	var title := ""
 	var body := ""
 	var btns: Array = []
+	var ribbon_color := Art.BTN_GOLD
 	var endg: bool = game.mode == GameSession.Mode.ENDGAME
 	match game.status:
 		GameSession.Status.WON:
 			title = "成功收完！" if endg else "通關！"
-			body = ("用了 %d 步，在 %d 步限制內完成。" % [game.moves_used(), game.move_limit]) if endg else ("共 %d 步完成這一局。" % game.moves_used())
-			btns = [["overlay_restart", "再玩一次"], ["overlay_classic" if endg else "overlay_new", "去經典模式" if endg else "發新牌局"]]
+			body = ("用了 %d 步，在 %d 步限制內完成。" % [game.moves_used(), game.move_limit]) if endg else ("共 %d 步完成這一局，漂亮！" % game.moves_used())
+			btns = [["overlay_restart", "再玩一次"], ["overlay_classic" if endg else "overlay_new", "經典新局" if endg else "發新牌局"], ["overlay_home", "首頁"]]
 		GameSession.Status.FAILED:
 			title = "步數用完了"
-			body = "還剩 %d 張沒收。可以退一步換個走法，或從頭重試。" % game.state.cards_left()
-			btns = [["overlay_undo", "復原一步"], ["overlay_restart", "重試本題"]]
+			ribbon_color = Art.BTN_CORAL
+			body = "還剩 %d 張沒收。退一步換個走法，或從頭再試。" % game.state.cards_left()
+			btns = [["overlay_undo", "復原一步"], ["overlay_restart", "重試本題"], ["overlay_home", "首頁"]]
 		GameSession.Status.STUCK:
 			title = "無步可走"
-			body = "暫存格和欄位都卡住了。可以復原幾步再試。"
+			ribbon_color = Art.BTN_NAVY
+			body = "暫存格和欄位都卡住了，復原幾步再試試看。"
 			btns = [["overlay_undo", "復原一步"], ["overlay_restart", "重開"], ["overlay_close", "看看盤面"]]
-	_text(title, Vector2(r.position.x, r.position.y + 56), 28, C_INK, true, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
-	_draw_wrapped(body, Rect2(r.position.x + 24, r.position.y + 84, r.size.x - 48, 80), 16, C_INK)
+	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + 4), min(w * 0.7, 240.0), 46, ribbon_color, title, 22)
+	_draw_wrapped(body, Rect2(r.position.x + 28, r.position.y + 54, r.size.x - 56, 90), 17, Art.INK)
 	L.overlay_buttons = []
-	var bw := (r.size.x - 32 - (btns.size() - 1) * 10.0) / btns.size()
+	var bw := (r.size.x - 36 - (btns.size() - 1) * 10.0) / btns.size()
+	var colors := [Art.BTN_CORAL, Art.BTN_TEAL, Art.BTN_SAND]
 	for i in btns.size():
-		var br := Rect2(r.position.x + 16 + i * (bw + 10), r.end.y - 72, bw, 52)
+		var br := Rect2(r.position.x + 18 + i * (bw + 10), r.end.y - 84, bw, 60)
 		L.overlay_buttons.append({"id": btns[i][0], "rect": br})
-		draw_style_box(_style_btn_primary if i == 0 else _style_btn, br)
-		var sb2 := StyleBoxFlat.new()
-		if i != 0:
-			sb2.bg_color = Color(C_INK, 0.08)
-			sb2.set_corner_radius_all(12)
-			draw_style_box(sb2, br)
-		_text(btns[i][1], Vector2(br.position.x, br.position.y + 33), 17, C_INK, true, HORIZONTAL_ALIGNMENT_CENTER, br.size.x)
+		Art.chunky_button(self, br, colors[i], btns[i][1], "", pressed_button == btns[i][0], true, 17, "", i == 2)
 
 const NO_LINE_START := "，。、：；！？」』）》"
 
-func _draw_wrapped(t: String, r: Rect2, fs: int, color: Color, font: Font = null, measure_only := false) -> float:
-	var f := font if font != null else font_regular
+func _draw_wrapped(t: String, r: Rect2, fs: int, color: Color, measure_only := false) -> float:
+	var f: Font = Art.font_regular
 	var lines: PackedStringArray = []
 	for para in t.split("\n"):
 		var line := ""
 		for ch in para:
-			# 簡易避頭點：標點不放行首
 			if f.get_string_size(line + ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > r.size.x and not NO_LINE_START.contains(ch):
 				lines.append(line)
 				line = ch
@@ -1064,26 +1259,55 @@ func _draw_wrapped(t: String, r: Rect2, fs: int, color: Color, font: Font = null
 		y += (fs * 0.9 if ln == "" else fs * 1.5)
 	return y
 
-const HELP_TEXT := "目標：把四種花色各自從 A 依序收到 K，放進收牌區。\n\n桌面：8 欄牌全部翻開。欄上只能接「顏色相反、小一點」的牌，例如黑 8 下面接紅 7。空欄可以放任何牌。\n\n暫存格：4 格，每格暫放 1 張。\n\n成串搬牌：一次可搬的張數 =（空暫存格 + 1）×2 的「空欄數」次方；目的地若是空欄，那一欄不算。\n\n限步殘局：從快收完的固定牌局開始，在限定步數內收完。用完步數就失敗，可以復原或重試。\n\n手機：先點要拿的牌（點中間的牌會連同下面整串一起拿），再點目的地。綠框是能放的位置。同一張牌連點兩下會自動收牌或放進暫存格。\n\n電腦：滑鼠點選或拖曳。鍵盤 1–8 選欄、A S D F 選暫存格、空白鍵收牌、Z 復原、R 重開、N 新局、M 切換模式、Esc 取消、? 說明。\n\n《紙灣接龍》是工作名，牌面、圖案與介面皆為本作原創。使用 Godot Engine（MIT 授權）與 Noto Sans TC 字型子集（SIL OFL 1.1），完整授權見 THIRD_PARTY_NOTICES.txt。"
+const HELP_TEXT := "目標：把四種花色各自從 A 依序收到 K，放進右上（電腦版為右側）的收牌區。\n\n接牌：欄上只能接「顏色相反、小一點」的牌，例如黑 8 下面接紅 7。空欄可以放任何牌。\n\n暫存格：4 格，每格暫放 1 張。\n\n一次搬一串：可搬張數 =（空暫存格 + 1）× 2 的「空欄數」次方；目的地若是空欄，那一欄不算。\n\n限步殘局：從快收完的牌局開始，在限定步數內收完；步數用完就失敗，可復原或重試。\n\n手機：點要拿的牌（點中間的牌會連同下面整串一起拿），再點目的地。綠色虛線框＝可以放。同一張牌連點兩下會自動收牌。\n\n電腦：滑鼠點選或拖曳；鍵盤 1–8 選欄、A S D F 暫存格、空白鍵收牌、Z 復原、R 重開、N 新局、Q 回首頁、Esc 取消。\n\n《紙灣接龍》是工作名；牌面、圖案與介面皆為本作原創。使用 Godot Engine（MIT）、Noto Sans TC 與 jf open 粉圓字型子集（SIL OFL 1.1），授權全文見 THIRD_PARTY_NOTICES.txt。"
 
 func _draw_help() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
-	var w: float = min(size.x - 24.0, 560.0)
-	var hgt: float = min(size.y - 60.0, 700.0)
-	var r := Rect2((size.x - w) / 2.0, (size.y - hgt) / 2.0, w, hgt)
-	draw_style_box(_style_panel, r)
-	_text("玩法與操作", Vector2(r.position.x + 22, r.position.y + 42), 22, C_INK, true)
-	var area := Rect2(r.position.x + 22, r.position.y + 58, r.size.x - 44, r.size.y - 130)
-	var fs := 16
-	while fs > 11 and _draw_wrapped(HELP_TEXT, area, fs, C_INK, null, true) > area.end.y:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.5))
+	var w: float = min(size.x - 24.0, 580.0)
+	var hgt: float = min(size.y - 70.0, 720.0)
+	var r := Rect2((size.x - w) / 2.0, (size.y - hgt) / 2.0 + 14.0, w, hgt)
+	Art.paper_panel(self, r)
+	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + 4), min(w * 0.6, 220.0), 44, Art.BTN_TEAL, "玩法說明", 21)
+	var area := Rect2(r.position.x + 24, r.position.y + 42, r.size.x - 48, r.size.y - 124)
+	var fs := 17
+	while fs > 11 and _draw_wrapped(HELP_TEXT, area, fs, Art.INK, true) > area.end.y:
 		fs -= 1
-	_draw_wrapped(HELP_TEXT, area, fs, C_INK)
-	var br := Rect2(r.position.x + 22, r.end.y - 64, r.size.x - 44, 48)
+	_draw_wrapped(HELP_TEXT, area, fs, Art.INK)
+	var br := Rect2(r.position.x + 24, r.end.y - 76, r.size.x - 48, 58)
 	L.help_close = br
-	draw_style_box(_style_btn_primary, br)
-	_text("知道了", Vector2(br.position.x, br.position.y + 31), 17, C_INK, true, HORIZONTAL_ALIGNMENT_CENTER, br.size.x)
+	Art.chunky_button(self, br, Art.BTN_CORAL, "知道了", "", pressed_button == "close_help", true, 20)
 
-func _hit_help(p: Vector2) -> String:
-	if L.has("help_close") and L.help_close.has_point(p):
-		return "close_help"
-	return ""
+# ---------------------------------------------------------------- 網頁自動測試用資料
+## 網頁版：把畫面摘要與排版座標放到 window.__paperCove，供自動化試玩測試讀取（不影響遊戲）
+func _publish_web_debug() -> void:
+	if not OS.has_feature("web"):
+		return
+	var r2a := func(r: Rect2) -> Array: return [r.position.x, r.position.y, r.size.x, r.size.y]
+	var cols: Array = []
+	for c in 8:
+		var rects: Array = []
+		for i in game.state.columns[c].size():
+			rects.append(r2a.call(_col_card_rect(c, i)))
+		cols.append({"x": L.col_x[c], "cards": game.state.columns[c].map(func(x): return Cards.code_of(x)), "rects": rects})
+	var d := {
+		"viewport": [size.x, size.y],
+		"screen": "title" if screen == Screen.TITLE else "game",
+		"help": show_help,
+		"portrait": L.portrait,
+		"mode": "endgame" if game.mode == GameSession.Mode.ENDGAME else "classic",
+		"seed": game.seed_value,
+		"status": ["playing", "won", "failed", "stuck"][game.status],
+		"moves": game.moves_used(),
+		"cardsLeft": game.state.cards_left(),
+		"selection": selection,
+		"toast": toast_text if toast_time > 0 else "",
+		"animating": _anims_running(),
+		"cells": L.cells.map(r2a),
+		"founds": L.founds.map(r2a),
+		"columns": cols,
+		"buttons": L.buttons.map(func(b): return {"id": b.id, "rect": r2a.call(b.rect)}) if screen == Screen.GAME else [],
+		"titleButtons": L.title_buttons.map(func(b): return {"id": b.id, "rect": r2a.call(b.rect)}) if screen == Screen.TITLE else [],
+		"overlayButtons": L.get("overlay_buttons", []).map(func(b): return {"id": b.id, "rect": r2a.call(b.rect)}) if _overlay_visible() else [],
+		"helpClose": r2a.call(L.help_close) if show_help and L.has("help_close") else [],
+	}
+	JavaScriptBridge.eval("window.__paperCove = " + JSON.stringify(d) + ";", true)

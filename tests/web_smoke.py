@@ -48,7 +48,7 @@ def tap_rect(page, s, rect, dy_frac=0.5):
     page.wait_for_timeout(450)  # 大於雙擊判定時間，避免連點被當成雙擊
 
 def button(s, bid):
-    for b in s["buttons"]:
+    for b in s["buttons"] + s.get("titleButtons", []) + s.get("overlayButtons", []):
         if b["id"] == bid:
             return b["rect"]
     raise KeyError(bid)
@@ -74,22 +74,69 @@ def main():
             return 1
         vw = page.viewport_size
         check(s["portrait"], f"直向排版（瀏覽器 {vw['width']}×{vw['height']}，邏輯 {s['viewport'][0]:.0f}×{s['viewport'][1]:.0f}）")
-        check(s["mode"] == "classic" and s["cardsLeft"] == 52, "經典模式發 52 張")
+        check(s["screen"] == "title", "一開始是標題畫面")
+        ids = [b["id"] for b in s["titleButtons"]]
+        check({"title_classic", "title_endgame", "title_help"} <= set(ids), f"標題按鈕：{ids}")
         k = page.locator("canvas").bounding_box()["width"] / s["viewport"][0]
-        small = [b["id"] for b in s["buttons"] if b["rect"][3] * k < 44]
-        check(not small, "底部按鈕高度 ≥ 44pt")
+        small = [b["id"] for b in s["titleButtons"] if b["rect"][3] * k < 44]
+        check(not small, "標題按鈕高度 ≥ 44pt")
+        page.wait_for_timeout(600)
+        page.screenshot(path=str(SHOTS / f"web-{engine}-iphone-title.png"))
+        # 玩法說明開關
+        tap_rect(page, s, button(s, "title_help"))
+        s = wait_state(page, lambda s: s["help"])
+        check(s["help"], "標題畫面可開玩法說明")
+        tap_rect(page, s, s["helpClose"])
+        s = wait_state(page, lambda s: not s["help"])
+        check(not s["help"], "說明可關閉")
+        # 開始遊戲（經典）
+        tap_rect(page, s, button(s, "title_classic"))
+        s = wait_state(page, lambda s: s["screen"] == "game")
+        check(s["screen"] == "game" and s["mode"] == "classic" and s["cardsLeft"] == 52, "開始遊戲 → 經典新局 52 張")
+        small = [b["id"] for b in s["buttons"] if b["rect"][3] * k < 44 or b["rect"][2] * k < 44]
+        check(not small, "牌桌按鈕（含首頁）≥ 44pt")
         pitch = (s["columns"][1]["x"] - s["columns"][0]["x"]) * k
         check(pitch >= 44, f"每欄點擊寬度 {pitch:.1f}pt ≥ 44pt（牌寬 {s['cells'][0][2]*k:.0f}pt）")
+        page.wait_for_timeout(1800)  # 等發牌動畫
         page.screenshot(path=str(SHOTS / f"web-{engine}-iphone-classic.png"))
-
-        # 經典：點一張不能動的中間牌應出現說明；再測一步合法移動與復原
         col = s["columns"][0]
         tap_rect(page, s, col["rects"][0], 0.15)
         s2 = state(page)
         check(s2["toast"] != "" or s2["selection"] is not None, "點中間的牌：選取或出現原因提示")
-        tap_rect(page, s, button(s, "mode"))
-        s = wait_state(page, lambda s: s["mode"] == "endgame")
-        check(s["mode"] == "endgame" and s["cardsLeft"] == 3, "切到限步殘局，剩 3 張")
+        # 走一步合法步，再回首頁 → 應出現「繼續遊戲」
+        seed = s["seed"]
+        moved = False
+        for ci in range(8):
+            s = state(page)
+            c = s["columns"][ci]
+            tap_rect(page, s, c["rects"][-1], 0.5)
+            for target in s["cells"][:1]:
+                tap_rect(page, s, target)
+            if state(page)["moves"] == 1:
+                moved = True
+                break
+        check(moved, "經典模式走了一步")
+        s = state(page)
+        tap_rect(page, s, button(s, "home"))
+        s = wait_state(page, lambda s: s["screen"] == "title")
+        check(s["screen"] == "title", "首頁按鈕回到標題畫面")
+        check("title_continue" in [b["id"] for b in s["titleButtons"]], "標題出現「繼續遊戲」")
+        tap_rect(page, s, button(s, "title_continue"))
+        s = wait_state(page, lambda s: s["screen"] == "game")
+        check(s["screen"] == "game" and s["moves"] == 1 and s["seed"] == seed, "繼續遊戲回到同一局、步數保留")
+        # 重新整理頁面後仍可繼續（存檔）
+        page.reload()
+        s = wait_state(page, lambda s: True, timeout=60)
+        check(s and "title_continue" in [b["id"] for b in s["titleButtons"]], "重新整理後仍可「繼續遊戲」（存檔）")
+        tap_rect(page, s, button(s, "title_continue"))
+        s = wait_state(page, lambda s: s["screen"] == "game")
+        check(s["moves"] == 1 and s["seed"] == seed, "讀檔回到同一局")
+        tap_rect(page, s, button(s, "home"))
+        s = wait_state(page, lambda s: s["screen"] == "title")
+        tap_rect(page, s, button(s, "title_endgame"))
+        s = wait_state(page, lambda s: s["mode"] == "endgame" and s["screen"] == "game")
+        check(s["mode"] == "endgame" and s["cardsLeft"] == 3, "標題 → 限步殘局，剩 3 張")
+        page.wait_for_timeout(800)
 
         # 殘局：先做非法動作（K♥ 不能直接收，被 K♠ 壓住）→ 點 K♠ 再點收牌區
         c2 = s["columns"][2]
@@ -114,7 +161,11 @@ def main():
         s = state(page)
         tap_rect(page, s, s["cells"][0]); tap_rect(page, s, s["founds"][0])
         s = wait_state(page, lambda s: s["status"] == "won")
-        check(s["status"] == "won" and s["moves"] == 4, "4 步內收完 → 成功畫面")
+        check(s["status"] == "won" and s["moves"] == 4, "4 步內收完 → 成功（慶祝動畫）")
+        page.wait_for_timeout(700)
+        page.screenshot(path=str(SHOTS / f"web-{engine}-iphone-celebrate.png"))
+        s = wait_state(page, lambda s: len(s["overlayButtons"]) > 0)
+        check(len(s["overlayButtons"]) > 0, "慶祝後出現結算面板")
         page.screenshot(path=str(SHOTS / f"web-{engine}-iphone-endgame-win.png"))
 
         # 失敗路徑：重試後浪費步數
@@ -133,11 +184,15 @@ def main():
         ob = {b["id"]: b["rect"] for b in s["overlayButtons"]}
         tap_rect(page, s, ob["overlay_undo"])
         s = state(page); check(s["status"] == "playing" and s["moves"] == 3, "失敗後可復原一步")
+        tap_rect(page, s, button(s, "home"))
+        s = wait_state(page, lambda s: s["screen"] == "title")
+        check(s["screen"] == "title", "殘局中按首頁回到標題")
 
         # 橫向（手機轉橫）排版切換
         page.set_viewport_size({"width": 844, "height": 390})
         s = wait_state(page, lambda s: not s["portrait"])
-        check(not s["portrait"], "轉橫向後改用側欄排版")
+        check(not s["portrait"], "轉橫向後標題改用橫向排版")
+        page.wait_for_timeout(400)
         page.screenshot(path=str(SHOTS / f"web-{engine}-phone-landscape.png"))
         # 電腦版：橫向視窗＋滑鼠拖曳＋鍵盤
         dctx = browser.new_context(viewport={"width": 1280, "height": 800})
@@ -145,11 +200,23 @@ def main():
         dp.on("pageerror", lambda e: errors.append(str(e)))
         dp.goto(f"http://127.0.0.1:{PORT}/index.html")
         s = wait_state(dp, lambda s: True, timeout=60)
-        check(s and not s["portrait"], "電腦 1280×800：側欄橫向排版")
-        dp.locator("canvas").click(position={"x": 5, "y": 5})
-        dp.keyboard.press("m")
-        s = wait_state(dp, lambda s: s["mode"] == "endgame")
-        check(s["mode"] == "endgame", "鍵盤 M 切到限步殘局")
+        check(s and not s["portrait"] and s["screen"] == "title", "電腦 1280×800：橫向標題畫面")
+        dp.wait_for_timeout(500)
+        dp.screenshot(path=str(SHOTS / f"web-{engine}-desktop-title.png"))
+        box = dp.locator("canvas").bounding_box(); k = box["width"] / s["viewport"][0]
+        b = button(s, "title_classic")
+        dp.mouse.click(box["x"] + (b[0] + b[2] / 2) * k, box["y"] + (b[1] + b[3] / 2) * k)
+        s = wait_state(dp, lambda s: s["screen"] == "game")
+        check(s["screen"] == "game" and s["mode"] == "classic", "滑鼠點「開始遊戲」進入經典")
+        dp.wait_for_timeout(1800)
+        dp.screenshot(path=str(SHOTS / f"web-{engine}-desktop-classic.png"))
+        dp.keyboard.press("q")
+        s = wait_state(dp, lambda s: s["screen"] == "title")
+        check(s["screen"] == "title", "鍵盤 Q 回到標題")
+        dp.keyboard.press("p")
+        s = wait_state(dp, lambda s: s["mode"] == "endgame" and s["screen"] == "game")
+        check(s["mode"] == "endgame", "標題按 P 進入限步殘局")
+        dp.wait_for_timeout(700)
         # 滑鼠拖曳：K♠ 拖到第 1 個暫存格
         box = dp.locator("canvas").bounding_box(); k = box["width"] / s["viewport"][0]
         r = s["columns"][2]["rects"][2]; c = s["cells"][0]
@@ -165,6 +232,8 @@ def main():
                 dp.wait_for_timeout(120)
         s = wait_state(dp, lambda s: s["status"] == "won")
         check(s["status"] == "won" and s["moves"] == 4, "鍵盤 3/空白鍵、A/空白鍵 收完 → 成功")
+        dp.wait_for_timeout(600)
+        dp.screenshot(path=str(SHOTS / f"web-{engine}-desktop-celebrate.png"))
         dp.keyboard.press("r")
         s = wait_state(dp, lambda s: s["moves"] == 0)
         dp.keyboard.press("3"); dp.keyboard.press("Space")

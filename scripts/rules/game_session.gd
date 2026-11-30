@@ -80,3 +80,31 @@ func _refresh_status() -> void:
 		status = Status.STUCK
 	else:
 		status = Status.PLAYING
+
+func is_in_progress() -> bool:
+	return moves_used() > 0 and status != Status.WON
+
+## 存檔：只記模式、種子／題號與每一步；讀檔時從初始盤面重走一遍（同時驗證每步合法）
+func to_dict() -> Dictionary:
+	var moves: Array = []
+	for m in move_log:
+		moves.append([m.src_type, m.src, m.dst_type, m.dst, m.n])
+	return {"version": 1, "mode": mode, "seed": seed_value, "puzzle": puzzle_index, "moves": moves}
+
+## 讀檔；資料不完整或有任何一步不合法時回傳 false，並保持在乾淨的開局
+func from_dict(d: Dictionary) -> bool:
+	if int(d.get("version", 0)) != 1:
+		return false
+	if int(d.get("mode", -1)) == Mode.ENDGAME:
+		start_endgame(int(d.get("puzzle", 0)))
+	else:
+		start_classic(int(d.get("seed", 1)))
+	for a in d.get("moves", []):
+		if not (a is Array) or a.size() != 5:
+			restart()
+			return false
+		var r := try_move(Rules.move(int(a[0]), int(a[1]), int(a[2]), int(a[3]), int(a[4])))
+		if not r.ok:
+			restart()
+			return false
+	return true

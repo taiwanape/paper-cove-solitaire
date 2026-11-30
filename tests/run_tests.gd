@@ -39,6 +39,7 @@ func _initialize() -> void:
 		"test_endgame_undo_and_retry",
 		"test_endgame_does_not_change_classic",
 		"test_random_play_preserves_52_cards",
+		"test_save_and_restore",
 	]
 	for t in tests:
 		_current = t
@@ -332,3 +333,30 @@ func test_random_play_preserves_52_cards() -> void:
 	while g.undo():
 		pass
 	eq(g.state.key(), Deal.deal(2026).key(), "全部復原回開局")
+
+func test_save_and_restore() -> void:
+	var g = GameSession.new()
+	g.start_classic(31337)
+	var ms: Array = Rules.legal_moves(g.state, true)
+	g.try_move(ms[0])
+	ms = Rules.legal_moves(g.state, true)
+	g.try_move(ms[ms.size() - 1])
+	var d: Dictionary = JSON.parse_string(JSON.stringify(g.to_dict()))
+	var h = GameSession.new()
+	check(h.from_dict(d), "經典存檔可讀回")
+	eq(h.state.key(), g.state.key(), "讀檔後盤面相同")
+	eq(h.moves_used(), 2, "讀檔後步數相同")
+	check(h.undo() and h.undo(), "讀檔後可以一路復原")
+	eq(h.state.key(), Deal.deal(31337).key(), "復原回開局")
+	var e = GameSession.new()
+	e.start_endgame(0)
+	e.try_move(Rules.move(P.COLUMN, 2, P.CELL, 0))
+	var e2 = GameSession.new()
+	check(e2.from_dict(JSON.parse_string(JSON.stringify(e.to_dict()))), "殘局存檔可讀回")
+	eq(e2.mode, GameSession.Mode.ENDGAME, "仍是殘局模式")
+	eq(e2.moves_remaining(), 3, "剩 3 步")
+	var bad := {"version": 1, "mode": 0, "seed": 5, "puzzle": 0, "moves": [[2, 0, 1, 0, 1]]}
+	var b = GameSession.new()
+	check(not b.from_dict(bad), "不合法的存檔被拒")
+	eq(b.moves_used(), 0, "被拒後回到乾淨開局")
+	check(not b.from_dict({"version": 99}), "版本不符被拒")

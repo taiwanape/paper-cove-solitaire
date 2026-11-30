@@ -8,6 +8,7 @@ from fontTools import subset
 
 root = pathlib.Path(__file__).resolve().parent.parent
 src = sys.argv[1]
+round_src = sys.argv[2] if len(sys.argv) > 2 else None
 chars = set(chr(c) for c in range(0x20, 0x7F))
 chars |= set("，。、：；！？「」『』（）《》／—–…·＋×％　")
 for p in (root / "scripts").rglob("*.gd"):
@@ -44,3 +45,22 @@ for weight, name in [(500, "Medium"), (800, "Bold")]:
     path = out_dir / f"PaperCoveUI-{name}.ttf"
     f.save(path)
     print(path, path.stat().st_size, "bytes,", len(text), "chars")
+
+# 圓體（標題、按鈕）：jf open 粉圓（SIL OFL 1.1；漢字部分衍生自 Kosugi Maru，Apache-2.0）
+# 保留字型名稱 'open huninn'、'huninn'、'Varela'、'Varela Round' 不得用於修改版 → 改名為 PaperCove Round
+if round_src:
+    f = TTFont(round_src)
+    opts = subset.Options(); opts.layout_features = ["*"]; opts.name_IDs = ["*"]; opts.notdef_outline = True
+    s = subset.Subsetter(opts); s.populate(text=text); s.subset(f)
+    for rec in f["name"].names:
+        if rec.nameID in (1, 4, 16, 18):
+            rec.string = "PaperCove Round"
+        elif rec.nameID == 6:
+            rec.string = "PaperCoveRound-Regular"
+        elif rec.nameID in (2, 17):
+            rec.string = "Regular"
+        elif rec.nameID == 3:
+            rec.string = "PaperCoveRound-Regular;subset of jf open huninn 2.1"
+    path = out_dir / "PaperCoveRound.ttf"
+    f.save(path)
+    print(path, path.stat().st_size, "bytes")
