@@ -5,7 +5,6 @@ const Cards := preload("res://scripts/rules/cards.gd")
 const Rules := preload("res://scripts/rules/rules.gd")
 const GameSession := preload("res://scripts/rules/game_session.gd")
 const Puzzles := preload("res://scripts/rules/puzzles.gd")
-const Suits := preload("res://scripts/ui/suit_shapes.gd")
 const Art := preload("res://scripts/ui/art.gd")
 const P := Rules.Pile
 
@@ -57,6 +56,7 @@ func _ready() -> void:
 	Art.font_regular = _load_font("res://assets/fonts/PaperCoveUI-Medium.ttf")
 	Art.font_bold = _load_font("res://assets/fonts/PaperCoveUI-Bold.ttf")
 	Art.font_round = _load_font("res://assets/fonts/PaperCoveRound.ttf")
+	Art.load_textures()
 	game.start_classic(_random_seed())
 	_load_save()
 	_parse_cmdline()
@@ -259,29 +259,35 @@ func _layout_title(r: Rect2) -> void:
 	ids.append_array(["title_classic", "title_endgame", "title_help"])
 	L.title_buttons = []
 	if L.portrait:
-		var bw: float = min(r.size.x - 56.0, 320.0)
-		var bh := 62.0
-		var gapy := 12.0
-		var total := ids.size() * bh + (ids.size() - 1) * gapy
-		var y0: float = max(r.position.y + r.size.y * 0.56, r.end.y - total - 50.0)
-		y0 = min(y0, r.end.y - total - 40.0)
-		for i in ids.size():
-			L.title_buttons.append({"id": ids[i], "rect": Rect2(r.position.x + (r.size.x - bw) / 2.0, y0 + i * (bh + gapy), bw, bh)})
-		L.logo_c = Vector2(r.position.x + r.size.x / 2.0, r.position.y + r.size.y * 0.15)
-		L.logo_fs = int(min(r.size.x * 0.16, 64.0))
-		L.fan_c = Vector2(r.position.x + r.size.x / 2.0, (L.logo_c.y + L.logo_fs * 1.4 + y0) / 2.0 + 10.0)
-		L.fan_cw = min(r.size.x * 0.21, (y0 - L.logo_c.y - L.logo_fs * 1.6) / 1.42 * 0.62)
+		# 直向：標誌放在插圖上方的留白處；按鈕壓低成一排三顆（開始遊戲／限步殘局／玩法說明），
+		# 有進行中的牌局時，上面再多一排「繼續遊戲」，讓插圖裡的人物盡量露出來
+		var bw: float = min(r.size.x - 32.0, 340.0)
+		var x0 := r.position.x + (r.size.x - bw) / 2.0
+		var row_h := 66.0
+		var gapy := 10.0
+		var y_row := r.end.y - row_h - 30.0
+		var rest: Array = ids.duplicate()
+		if rest[0] == "title_continue":
+			L.title_buttons.append({"id": "title_continue", "rect": Rect2(x0, y_row - 58.0 - gapy, bw, 58.0)})
+			rest = rest.slice(1)
+		var cw2 := (bw - (rest.size() - 1) * 8.0) / rest.size()
+		for i in rest.size():
+			L.title_buttons.append({"id": rest[i], "rect": Rect2(x0 + i * (cw2 + 8.0), y_row, cw2, row_h)})
+		L.logo_fs = int(min(r.size.x * 0.17, 66.0))
+		L.logo_c = Vector2(r.position.x + r.size.x / 2.0, r.position.y + max(r.size.y * 0.09, 24.0) + L.logo_fs * 0.5)
 	else:
-		var bh2: float = clamp(r.size.y * 0.085, 54.0, 74.0)
-		var bw2: float = min((r.size.x - 80.0 - (ids.size() - 1) * 16.0) / ids.size(), 250.0)
-		var total2 := ids.size() * bw2 + (ids.size() - 1) * 16.0
-		var y2 := r.end.y - bh2 - r.size.y * 0.09
+		# 橫向：左側標誌＋直排按鈕，右側是插圖
+		var bw2: float = clamp(r.size.x * 0.32, 260.0, 360.0)
+		var cx := r.position.x + r.size.x * 0.06 + bw2 / 2.0
+		L.logo_fs = int(clamp(r.size.y * 0.12, 40.0, 84.0))
+		L.logo_c = Vector2(cx, r.position.y + r.size.y * 0.16)
+		var bh2: float = clamp(r.size.y * 0.1, 54.0, 66.0)
+		var gap2 := 12.0
+		var total2 := ids.size() * bh2 + (ids.size() - 1) * gap2
+		var top2: float = L.logo_c.y + L.logo_fs * 1.6
+		var y2: float = top2 + max((r.end.y - 30.0 - top2 - total2) * 0.4, 0.0)
 		for i in ids.size():
-			L.title_buttons.append({"id": ids[i], "rect": Rect2(r.position.x + (r.size.x - total2) / 2.0 + i * (bw2 + 16.0), y2, bw2, bh2)})
-		L.logo_fs = int(clamp(r.size.y * 0.12, 40.0, 96.0))
-		L.logo_c = Vector2(r.position.x + r.size.x / 2.0, r.position.y + r.size.y * 0.14)
-		L.fan_c = Vector2(r.position.x + r.size.x / 2.0, (L.logo_c.y + L.logo_fs * 1.5 + y2) / 2.0 + 6.0)
-		L.fan_cw = min(r.size.y * 0.2, (y2 - L.logo_c.y - L.logo_fs * 1.6) / 1.42 * 0.62)
+			L.title_buttons.append({"id": ids[i], "rect": Rect2(cx - bw2 / 2.0, y2 + i * (bh2 + gap2), bw2, bh2)})
 
 func _button_ids() -> Array:
 	if game.mode == GameSession.Mode.ENDGAME:
@@ -291,17 +297,17 @@ func _button_ids() -> Array:
 func _button_style(id: String) -> Dictionary:
 	var endg: bool = game.mode == GameSession.Mode.ENDGAME
 	match id:
-		"home": return {"color": Art.BTN_TEAL, "label": "首頁", "icon": "home", "key": "Q"}
-		"undo": return {"color": Art.BTN_NAVY, "label": "復原", "icon": "undo", "key": "Z"}
-		"restart": return {"color": Art.BTN_TEAL, "label": "重試" if endg else "重開", "icon": "restart", "key": "R"}
-		"new": return {"color": Art.BTN_CORAL, "label": "新局", "icon": "new", "key": "N"}
+		"home": return {"color": Art.BTN_GREEN, "label": "首頁", "icon": "home", "key": "Q"}
+		"undo": return {"color": Art.BTN_BROWN, "label": "復原", "icon": "undo", "key": "Z"}
+		"restart": return {"color": Art.BTN_GREEN, "label": "重試" if endg else "重開", "icon": "restart", "key": "R"}
+		"new": return {"color": Art.BTN_WINE, "label": "新局", "icon": "new", "key": "N"}
 		"hint": return {"color": Art.BTN_GOLD, "label": "提示", "icon": "hint", "key": "H"}
-		"help": return {"color": Art.BTN_SAND, "label": "說明", "icon": "help", "key": "?", "dark": true}
+		"help": return {"color": Art.BTN_CREAM, "label": "說明", "icon": "help", "key": "?", "dark": true}
 		"title_continue": return {"color": Art.BTN_GOLD, "label": "繼續遊戲", "icon": "continue", "sub": "回到上次的牌局"}
-		"title_classic": return {"color": Art.BTN_CORAL, "label": "開始遊戲", "icon": "play", "sub": "經典模式 · 發一副新牌"}
-		"title_endgame": return {"color": Art.BTN_TEAL, "label": "限步殘局", "icon": "flag", "sub": "在限定步數內收完"}
-		"title_help": return {"color": Art.BTN_SAND, "label": "玩法說明", "icon": "book", "sub": "三十秒看懂規則", "dark": true}
-	return {"color": Art.BTN_NAVY, "label": id, "icon": ""}
+		"title_classic": return {"color": Art.BTN_WINE, "label": "開始遊戲", "icon": "play", "sub": "經典模式 · 發一副新牌"}
+		"title_endgame": return {"color": Art.BTN_GREEN, "label": "限步殘局", "icon": "flag", "sub": "在限定步數內收完"}
+		"title_help": return {"color": Art.BTN_CREAM, "label": "玩法說明", "icon": "book", "sub": "三十秒看懂規則", "dark": true}
+	return {"color": Art.BTN_BROWN, "label": id, "icon": ""}
 
 func _compute_fans() -> void:
 	L.fans = []
@@ -426,7 +432,7 @@ func _start_celebration() -> void:
 	_was_won = true
 	celebrate_t0 = clock
 	confetti.clear()
-	var colors := [Art.BTN_CORAL, Art.BTN_GOLD, Art.BTN_TEAL, Art.MINT, Art.PAPER, Color("ff9fb0")]
+	var colors := [Art.BTN_WINE, Art.BTN_GOLD, Art.BTN_GREEN, Art.GLOW, Art.CREAM, Color("ff9fb0")]
 	for i in 140:
 		confetti.append({
 			"pos": Vector2(randf() * size.x, -randf() * size.y * 0.6 - 20.0),
@@ -928,28 +934,16 @@ func _draw() -> void:
 # ---------------------------------------------------------------- 標題畫面
 func _draw_title() -> void:
 	Art.title_background(self, size, clock)
-	# 扇形展開的幾張牌（緩慢擺動）
-	var fan := [Cards.make(0, 1), Cards.make(1, 13), Cards.make(2, 12), Cards.make(3, 11), Cards.make(1, 10)]
-	var cw: float = max(L.fan_cw, 30.0)
-	var ch := cw * 1.42
-	var n := fan.size()
-	for i in n:
-		var a := (i - (n - 1) / 2.0) * 0.2 + sin(clock * 0.9) * 0.02
-		var pivot: Vector2 = L.fan_c + Vector2(0, ch * 0.9)
-		var center := pivot + Vector2(sin(a), -cos(a)) * ch * 0.95
-		draw_set_transform(center + Vector2(0, sin(clock * 1.6 + i) * 2.0), a, Vector2.ONE)
-		if i == n - 1:
-			Art.card_back(self, Rect2(-cw / 2, -ch / 2, cw, ch))
-		else:
-			Art.card_face(self, Rect2(-cw / 2, -ch / 2, cw, ch), fan[i])
-		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 	Art.logo(self, L.logo_c, L.logo_fs, clock)
 	for b in L.title_buttons:
 		var st := _button_style(b.id)
-		var fs := 22 if L.portrait else int(clamp(b.rect.size.y * 0.32, 18, 26))
-		Art.chunky_button(self, b.rect, st.color, st.label, st.icon, pressed_button == b.id, true, fs, st.get("sub", ""), st.get("dark", false))
-	var foot := "工作名 · 原型 v0.2"
-	Art.text(self, foot, Vector2(L.safe.position.x, L.safe.end.y - 12), 11, Color(1, 1, 1, 0.65), null, HORIZONTAL_ALIGNMENT_CENTER, L.safe.size.x)
+		var small: bool = b.rect.size.x < 200.0
+		var fs := 22 if L.portrait else int(clamp(b.rect.size.y * 0.34, 18, 24))
+		if small:
+			fs = 26
+		Art.chunky_button(self, b.rect, st.color, st.label, st.icon, pressed_button == b.id, true, fs, "" if small else st.get("sub", ""), st.get("dark", false), small)
+	var foot := "工作名 · 原型 v0.3"
+	Art.text_outlined(self, foot, Vector2(L.safe.position.x, L.safe.end.y - 12), 11, Color(1, 1, 1, 0.8), Color(0, 0.05, 0.02, 0.6), 3, Art.font_regular, HORIZONTAL_ALIGNMENT_CENTER, L.safe.size.x)
 
 # ---------------------------------------------------------------- 牌桌
 func _draw_game() -> void:
@@ -977,36 +971,36 @@ func _status_line() -> String:
 func _draw_hud_portrait() -> void:
 	var r: Rect2 = L.hud
 	Art.soft_shadow(self, r, 16, 0.25, 6.0, Vector2(0, 3))
-	Art.rounded(self, r, Art.PAPER, 16, 1.5, Art.PAPER_EDGE)
+	Art.rounded(self, r, Art.CREAM, 16, 1.5, Art.CREAM_EDGE)
 	var endg: bool = game.mode == GameSession.Mode.ENDGAME
 	var title := "限步殘局" if endg else "經典模式"
 	var sub: String = Puzzles.info(game.puzzle_index).title if endg else "牌局 #%d · 剩 %d 張" % [game.seed_value, game.state.cards_left()]
 	var tx := r.position.x + 58
-	Art.text(self, title, Vector2(tx, r.position.y + 24), 17, Art.NAVY, Art.font_round)
+	Art.text(self, title, Vector2(tx, r.position.y + 24), 17, Art.WINE_DARK, Art.font_round)
 	Art.text(self, sub, Vector2(tx, r.position.y + 43), 11, Color(Art.INK, 0.7), null, HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 58 - 112)
 	# 右側步數膠囊
 	var st := _status_line()
 	var pw: float = Art.text_width(st, 16, Art.font_round) + 26
 	var pill := Rect2(r.end.x - pw - 8, r.position.y + 11, pw, 32)
 	var warn := endg and game.moves_remaining() <= 1
-	Art.rounded(self, pill, Art.CORAL if warn else Art.NAVY, 16)
-	Art.text(self, st, Vector2(pill.position.x, pill.position.y + 22), 16, Art.GOLD if not warn else Art.PAPER, Art.font_round, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x)
+	Art.rounded(self, pill, Art.WINE if warn else Art.WINE_DARK, 16)
+	Art.text(self, st, Vector2(pill.position.x, pill.position.y + 22), 16, Art.GOLD if not warn else Art.CREAM, Art.font_round, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x)
 
 func _draw_sidebar() -> void:
 	var r: Rect2 = L.sidebar
 	Art.soft_shadow(self, r, 22, 0.3, 10.0, Vector2(0, 5))
-	Art.rounded(self, r, Art.PAPER, 22, 2, Art.PAPER_EDGE)
+	Art.rounded(self, r, Art.CREAM, 22, 2, Art.CREAM_EDGE)
 	var fs: int = int(clamp(r.size.x / 5.2, 26, 46))
 	var font := Art.font_round
 	var t := "紙灣接龍"
 	var tw := Art.text_width(t, fs, font)
-	Art.text_outlined(self, t, Vector2(r.position.x + (r.size.x - tw) / 2, r.position.y + fs + 14), fs, Color("fff8e8"), Art.NAVY, int(fs * 0.2), font)
+	Art.text_outlined(self, t, Vector2(r.position.x + (r.size.x - tw) / 2, r.position.y + fs + 14), fs, Color("fff8e8"), Art.WINE_DARK, int(fs * 0.2), font)
 	var endg: bool = game.mode == GameSession.Mode.ENDGAME
-	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + fs + 44), r.size.x * 0.62, 26, Art.BTN_TEAL if endg else Art.BTN_CORAL, "限步殘局" if endg else "經典模式", 14)
+	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + fs + 44), r.size.x * 0.62, 26, Art.BTN_GREEN if endg else Art.BTN_WINE, "限步殘局" if endg else "經典模式", 14)
 	var sub: String = Puzzles.info(game.puzzle_index).title if endg else "牌局 #%d" % game.seed_value
 	Art.text(self, sub, Vector2(r.position.x, r.position.y + fs + 88), 13, Color(Art.INK, 0.7), null, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	var warn := endg and game.moves_remaining() <= 1
-	Art.text(self, _status_line(), Vector2(r.position.x, r.position.y + fs + 122), 26, Art.CORAL if warn else Art.NAVY, font, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	Art.text(self, _status_line(), Vector2(r.position.x, r.position.y + fs + 122), 26, Art.WINE if warn else Art.WINE_DARK, font, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	Art.text(self, "剩 %d 張待收" % game.state.cards_left(), Vector2(r.position.x, r.position.y + fs + 144), 12, Color(Art.INK, 0.6), null, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	var ky: float = max(r.end.y - 84.0, L.tips_y)
 	if ky + 70.0 <= r.end.y:
@@ -1025,14 +1019,14 @@ func _pulse() -> float:
 
 func _draw_slot(rect: Rect2, label: String, highlight: bool, suit := -1, foundation := false) -> void:
 	var rad: float = L.cw * 0.13
-	Art.rounded(self, rect, Color(0.02, 0.15, 0.2, 0.22) if foundation else Color(1, 1, 1, 0.08), rad)
+	Art.rounded(self, rect, Color(0.0, 0.08, 0.03, 0.22) if foundation else Color(1, 1, 1, 0.08), rad)
 	if highlight:
-		Art.rounded(self, rect, Color(Art.MINT, 0.22 * _pulse()), rad)
-		Art.dashed_rect(self, rect.grow(-2), Color(Art.MINT, 0.6 + 0.4 * _pulse()), 2.5, 6.0, clock * 18.0)
+		Art.rounded(self, rect, Color(Art.GLOW, 0.22 * _pulse()), rad)
+		Art.dashed_rect(self, rect.grow(-2), Color(Art.GLOW, 0.6 + 0.4 * _pulse()), 2.5, 6.0, clock * 18.0)
 	else:
 		Art.dashed_rect(self, rect.grow(-2), Color(1, 1, 1, 0.38), 1.5, 5.0)
 	if suit >= 0:
-		Suits.draw(self, suit, rect.get_center() - Vector2(0, rect.size.y * 0.06), rect.size.x * 0.44, Color(1, 1, 1, 0.26))
+		Art.suit(self, suit, rect.get_center() - Vector2(0, rect.size.y * 0.06), rect.size.x * 0.5, Color(1, 1, 1, 0.3))
 	if label != "":
 		var fs := int(clamp(L.cw * 0.22, 10, 15))
 		Art.text(self, label, Vector2(rect.position.x, rect.end.y - fs * 0.6), fs, Color(1, 1, 1, 0.6), null, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x)
@@ -1097,7 +1091,7 @@ func _draw_columns(flying: Array) -> void:
 			_draw_slot(base, str(c + 1) if not L.portrait else "", _is_target(P.COLUMN, c))
 		elif _is_target(P.COLUMN, c):
 			var last := _col_card_rect(c, col.size() - 1)
-			Art.rounded(self, last.grow(5), Color(Art.MINT, 0.25 + 0.35 * _pulse()), L.cw * 0.18)
+			Art.rounded(self, last.grow(5), Color(Art.GLOW, 0.25 + 0.35 * _pulse()), L.cw * 0.18)
 		if not L.portrait:
 			Art.text(self, str(c + 1), Vector2(L.col_x[c], L.col_bottom + 30), 13, Color(1, 1, 1, 0.35), null, HORIZONTAL_ALIGNMENT_CENTER, L.cw)
 		for i in col.size():
@@ -1127,7 +1121,7 @@ func _draw_flying(flying: Array) -> void:
 		var v: Dictionary = f[1]
 		# 飛行中的牌：陰影拉遠
 		var cs := Vector2(L.cw, L.ch)
-		Art.rounded(self, Rect2(v.pos + Vector2(4, 10), cs), Color(0.02, 0.1, 0.14, 0.18), L.cw * 0.13)
+		Art.rounded(self, Rect2(v.pos + Vector2(4, 10), cs), Color(0.01, 0.06, 0.03, 0.18), L.cw * 0.13)
 		_draw_card(f[0], v.pos, false, v)
 
 func _is_dragged(t: int, idx: int, i: int) -> bool:
@@ -1153,14 +1147,14 @@ func _draw_drag() -> void:
 
 func _draw_buttons() -> void:
 	if L.portrait:
-		Art.rounded(self, L.bottom_bar.grow_individual(0, 0, 0, 40), Color(0.03, 0.15, 0.2, 0.35), 0)
+		Art.rounded(self, L.bottom_bar.grow_individual(0, 0, 0, 40), Color(0.0, 0.08, 0.03, 0.35), 0)
 	for b in L.buttons:
 		var st := _button_style(b.id)
 		var disabled: bool = b.id == "undo" and not game.can_undo()
 		var pressed: bool = pressed_button == b.id
 		if L.portrait and b.id == "home":
 			Art.chunky_button(self, b.rect, st.color, "", "home", pressed, true, 14)
-			Art.icon(self, "home", b.rect.get_center() - Vector2(0, 2 if not pressed else 0), 22, Art.PAPER)
+			Art.icon(self, "home", b.rect.get_center() - Vector2(0, 2 if not pressed else 0), 22, Art.CREAM)
 		elif L.portrait:
 			Art.chunky_button(self, b.rect, st.color, st.label, st.icon, pressed, not disabled, 20, "", st.get("dark", false))
 		else:
@@ -1178,7 +1172,7 @@ func _draw_toast() -> void:
 		fs2 -= 1
 	var box := Rect2(r.position.x + (r.size.x - w) / 2.0, r.position.y + (1.0 - a) * 8.0, w, r.size.y)
 	Art.rounded(self, Rect2(box.position + Vector2(0, 3), box.size), Color(0, 0, 0, 0.2 * a), r.size.y / 2)
-	Art.rounded(self, box, Color(Art.NAVY, 0.95 * a), r.size.y / 2, 2, Color(Art.GOLD, 0.6 * a))
+	Art.rounded(self, box, Color(Art.WINE_DARK, 0.95 * a), r.size.y / 2, 2, Color(Art.GOLD, 0.6 * a))
 	Art.text(self, toast_text, Vector2(box.position.x, box.position.y + box.size.y / 2 + fs2 * 0.36), fs2, Color(TEXT_LIGHT, a), null, HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
 
 func _draw_celebration() -> void:
@@ -1198,16 +1192,16 @@ func _draw_celebration() -> void:
 		draw_set_transform(c, sin(clock * 3.0) * 0.03, Vector2(s, s))
 		var fs := int(min(size.x * 0.16, 90))
 		var t := "收完了！" if game.mode == GameSession.Mode.ENDGAME else "通關！"
-		Art.glow(self, Vector2.ZERO, fs * 2.2, Color(1, 0.9, 0.5, 0.55 * fade), 18)
+		Art.glow(self, Vector2.ZERO, fs * 2.2, Color(1, 0.9, 0.5, 0.32 * fade), 18)
 		var tw := Art.text_width(t, fs, Art.font_round)
-		Art.text_outlined(self, t, Vector2(-tw / 2, fs * 0.35), fs, Color(Art.GOLD, fade), Color(Art.NAVY, fade), int(fs * 0.2), Art.font_round)
+		Art.text_outlined(self, t, Vector2(-tw / 2, fs * 0.35), fs, Color(Art.GOLD, fade), Color(Art.WINE_DARK, fade), int(fs * 0.2), Art.font_round)
 		draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
 
 func _draw_overlay() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.45))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.01, 0.06, 0.03, 0.45))
 	var w: float = min(size.x - 36.0, 380.0)
 	var r := Rect2((size.x - w) / 2.0, (size.y - 236.0) / 2.0, w, 236.0)
-	Art.paper_panel(self, r)
+	Art.felt_panel(self, r)
 	var title := ""
 	var body := ""
 	var btns: Array = []
@@ -1220,19 +1214,19 @@ func _draw_overlay() -> void:
 			btns = [["overlay_restart", "再玩一次"], ["overlay_classic" if endg else "overlay_new", "經典新局" if endg else "發新牌局"], ["overlay_home", "首頁"]]
 		GameSession.Status.FAILED:
 			title = "步數用完了"
-			ribbon_color = Art.BTN_CORAL
+			ribbon_color = Art.BTN_WINE
 			body = "還剩 %d 張沒收。退一步換個走法，或從頭再試。" % game.state.cards_left()
 			btns = [["overlay_undo", "復原一步"], ["overlay_restart", "重試本題"], ["overlay_home", "首頁"]]
 		GameSession.Status.STUCK:
 			title = "無步可走"
-			ribbon_color = Art.BTN_NAVY
+			ribbon_color = Art.BTN_BROWN
 			body = "暫存格和欄位都卡住了，復原幾步再試試看。"
 			btns = [["overlay_undo", "復原一步"], ["overlay_restart", "重開"], ["overlay_close", "看看盤面"]]
 	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + 4), min(w * 0.7, 240.0), 46, ribbon_color, title, 22)
 	_draw_wrapped(body, Rect2(r.position.x + 28, r.position.y + 54, r.size.x - 56, 90), 17, Art.INK)
 	L.overlay_buttons = []
 	var bw := (r.size.x - 36 - (btns.size() - 1) * 10.0) / btns.size()
-	var colors := [Art.BTN_CORAL, Art.BTN_TEAL, Art.BTN_SAND]
+	var colors := [Art.BTN_WINE, Art.BTN_GREEN, Art.BTN_CREAM]
 	for i in btns.size():
 		var br := Rect2(r.position.x + 18 + i * (bw + 10), r.end.y - 84, bw, 60)
 		L.overlay_buttons.append({"id": btns[i][0], "rect": br})
@@ -1259,15 +1253,15 @@ func _draw_wrapped(t: String, r: Rect2, fs: int, color: Color, measure_only := f
 		y += (fs * 0.9 if ln == "" else fs * 1.5)
 	return y
 
-const HELP_TEXT := "目標：把四種花色各自從 A 依序收到 K，放進右上（電腦版為右側）的收牌區。\n\n接牌：欄上只能接「顏色相反、小一點」的牌，例如黑 8 下面接紅 7。空欄可以放任何牌。\n\n暫存格：4 格，每格暫放 1 張。\n\n一次搬一串：可搬張數 =（空暫存格 + 1）× 2 的「空欄數」次方；目的地若是空欄，那一欄不算。\n\n限步殘局：從快收完的牌局開始，在限定步數內收完；步數用完就失敗，可復原或重試。\n\n手機：點要拿的牌（點中間的牌會連同下面整串一起拿），再點目的地。綠色虛線框＝可以放。同一張牌連點兩下會自動收牌。\n\n電腦：滑鼠點選或拖曳；鍵盤 1–8 選欄、A S D F 暫存格、空白鍵收牌、Z 復原、R 重開、N 新局、Q 回首頁、Esc 取消。\n\n《紙灣接龍》是工作名；牌面、圖案與介面皆為本作原創。使用 Godot Engine（MIT）、Noto Sans TC 與 jf open 粉圓字型子集（SIL OFL 1.1），授權全文見 THIRD_PARTY_NOTICES.txt。"
+const HELP_TEXT := "目標：把四種花色各自從 A 依序收到 K，放進右上（電腦版為右側）的收牌區。\n\n接牌：欄上只能接「顏色相反、小一點」的牌，例如黑 8 下面接紅 7。空欄可以放任何牌。\n\n暫存格：4 格，每格暫放 1 張。\n\n一次搬一串：可搬張數 =（空暫存格 + 1）× 2 的「空欄數」次方；目的地若是空欄，那一欄不算。\n\n限步殘局：從快收完的牌局開始，在限定步數內收完；步數用完就失敗，可復原或重試。\n\n手機：點要拿的牌（點中間的牌會連同下面整串一起拿），再點目的地。金色虛線框＝可以放。同一張牌連點兩下會自動收牌。\n\n電腦：滑鼠點選或拖曳；鍵盤 1–8 選欄、A S D F 暫存格、空白鍵收牌、Z 復原、R 重開、N 新局、Q 回首頁、Esc 取消。\n\n《紙灣接龍》是工作名；牌面、牌背、牌桌與標題插圖為小木以 OpenAI Codex 內建影像生成製作的布偶風圖；按鈕、圖示與介面為本作程式繪製。使用 Godot Engine（MIT）、Noto Sans TC 與 jf open 粉圓字型子集（SIL OFL 1.1），授權全文見 THIRD_PARTY_NOTICES.txt。"
 
 func _draw_help() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.1, 0.14, 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.01, 0.06, 0.03, 0.5))
 	var w: float = min(size.x - 24.0, 580.0)
 	var hgt: float = min(size.y - 70.0, 720.0)
 	var r := Rect2((size.x - w) / 2.0, (size.y - hgt) / 2.0 + 14.0, w, hgt)
-	Art.paper_panel(self, r)
-	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + 4), min(w * 0.6, 220.0), 44, Art.BTN_TEAL, "玩法說明", 21)
+	Art.felt_panel(self, r)
+	Art.ribbon(self, Vector2(r.get_center().x, r.position.y + 4), min(w * 0.6, 220.0), 44, Art.BTN_GREEN, "玩法說明", 21)
 	var area := Rect2(r.position.x + 24, r.position.y + 42, r.size.x - 48, r.size.y - 124)
 	var fs := 17
 	while fs > 11 and _draw_wrapped(HELP_TEXT, area, fs, Art.INK, true) > area.end.y:
@@ -1275,7 +1269,7 @@ func _draw_help() -> void:
 	_draw_wrapped(HELP_TEXT, area, fs, Art.INK)
 	var br := Rect2(r.position.x + 24, r.end.y - 76, r.size.x - 48, 58)
 	L.help_close = br
-	Art.chunky_button(self, br, Art.BTN_CORAL, "知道了", "", pressed_button == "close_help", true, 20)
+	Art.chunky_button(self, br, Art.BTN_WINE, "知道了", "", pressed_button == "close_help", true, 20)
 
 # ---------------------------------------------------------------- 網頁自動測試用資料
 ## 網頁版：把畫面摘要與排版座標放到 window.__paperCove，供自動化試玩測試讀取（不影響遊戲）

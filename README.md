@@ -9,7 +9,7 @@
 
 ```
 project.godot            Godot 4.7 專案（GL Compatibility 渲染）
-scenes/main.tscn         主場景（只有一個節點，畫面全部由程式繪製）
+scenes/main.tscn         主場景（只有一個節點，畫面由程式繪製＋貼圖）
 scripts/rules/           規則層：純邏輯、可重現、不碰畫面
   cards.gd               牌的編碼（0–51）、顏色、能否相接
   board_state.gd         盤面：8 欄、4 暫存格、4 收牌區
@@ -20,9 +20,9 @@ scripts/rules/           規則層：純邏輯、可重現、不碰畫面
   game_session.gd        一局的進行：模式、步數、復原、重開、勝負判定
 scripts/ui/              介面層：排版、繪製、觸控／滑鼠／鍵盤
   table_view.gd          標題畫面＋牌桌；直向／橫向兩套排版、點選與拖曳、發牌／移動／慶祝動畫、存檔
-  art.gd                 美術：牌面、牌背、背景、按鈕、圖示、標誌（全部程式繪製）
-  suit_shapes.gd         四種花色的原創幾何圖形（程式繪製）
-assets/                  圖示（自製 SVG）、字型子集與 OFL 授權
+  art.gd                 美術：貼上布偶風牌圖／背景，並程式繪製點數字、按鈕、面板、圖示、標誌
+assets/plush/            布偶風圖檔（由 tools/make_plush_assets.py 從 Codex 原圖縮圖產生）
+assets/                  App 圖示、啟動畫面、字型子集與授權全文
 tests/run_tests.gd       規則層無頭測試（不需第三方套件）
 tests/web_smoke.py       網頁版手機尺寸點擊煙霧測試（Playwright，選用）
 tools/                   字型子集、網頁匯出、截圖、授權聲明產生腳本
@@ -92,12 +92,19 @@ python3 tests/web_smoke.py webkit
 - 步數：每次成功移動算 1 步，復原會退回 1 步。
 - 無步可走：沒有任何合法移動時提示（可復原或重開）。
 
+## 更新布偶風圖檔
+```bash
+python3 tools/make_plush_assets.py /workspace/paper-cove-solitaire-art/codex/plush   # 原圖資料夾
+python3 tools/make_images.py                                                          # App 圖示與啟動畫面
+./tools/export_web.sh                                                                 # 重新匯出網頁版
+```
+
 ## 技術選擇
 採 **Godot 4.7（GDScript，2D，GL Compatibility 渲染）**：
 - 一份程式同時匯出 iOS（經 Xcode）、Windows（Steam）與網頁試玩，玩法完全共用。
 - 引擎是 MIT 授權、無權利金，適合小團隊商用。
 - 規則全寫在 `scripts/rules/`，不依賴任何節點或畫面，可用無頭模式直接測；之後若改做 Klondike，只要新增一組規則檔與題庫，介面層可大量沿用。
-- 牌面、花色、背景全部程式繪製，不需要外部圖檔，避免素材授權問題。
+- 牌圖與背景用小木以 OpenAI Codex 產生的布偶風圖（縮到約遊戲顯示尺寸的 2 倍，匯入時壓成 WebP，網頁版資料包約 4 MB）；點數字由程式疊上去，縮小也看得清楚。這些圖的來源與商用條件見 `docs/來源與授權清單.md`。
 - 使用 GL Compatibility 渲染器：iOS 模擬器只支援這個渲染器，網頁也只能用它，2D 牌類遊戲效能足夠。
 
 ## 環境缺口（本次沒有做到的事）

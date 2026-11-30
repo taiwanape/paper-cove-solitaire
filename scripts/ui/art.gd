@@ -1,35 +1,47 @@
-## 紙灣接龍：美術繪製（全部以程式即時繪製的原創圖形：牌面、牌背、背景、按鈕、圖示、標誌）
-## 只負責「怎麼畫」，不含任何規則或遊戲狀態。
+## 紙灣接龍：美術繪製（布偶風／不織布毛氈主題）
+## 牌面、牌背、牌桌與標題插圖使用 assets/plush/ 的點陣圖（由小木以 OpenAI Codex 內建 ImageGen 產生，見來源與授權清單）；
+## 點數字、按鈕、面板、圖示、標誌則以程式即時繪製。只負責「怎麼畫」，不含任何規則或遊戲狀態。
 extends RefCounted
 
 const Cards := preload("res://scripts/rules/cards.gd")
-const Suits := preload("res://scripts/ui/suit_shapes.gd")
 
-# ---- 調色盤：「午後的紙灣」——暖色天空、層層紙雕海浪、米白紙牌
-const PAPER := Color("fffaf0")
-const PAPER_SHADE := Color("f1e6cf")
-const PAPER_EDGE := Color("dccbaa")
-const INK := Color("24364a")
-const CORAL := Color("d9473a")
-const GOLD := Color("f6b940")
-const GOLD_DEEP := Color("d68f1c")
-const MINT := Color("8ef0d4")
-const NAVY := Color("1f3b5a")
-const SKY_TOP := Color("ffe9c4")
-const SKY_LOW := Color("ffc9a0")
-const SUN := Color("ffbf5e")
-const SEA := [Color("8ad6c9"), Color("5bbdb3"), Color("37999a"), Color("237a82"), Color("1a5f6b")]
-const TABLE_TOP := Color("2f8e8b")
-const TABLE_BOTTOM := Color("1b5c66")
-const BTN_CORAL := Color("f2795a")
-const BTN_TEAL := Color("2fa79c")
-const BTN_SAND := Color("f4d79c")
-const BTN_NAVY := Color("3b5f86")
-const BTN_GOLD := Color("f5b63c")
+# ---- 調色盤：「布偶牌桌」——深綠毛氈、酒紅、金線、米白不織布
+const CREAM := Color("f6ecd6")
+const CREAM_SHADE := Color("e9dcc0")
+const CREAM_EDGE := Color("c9b48c")
+const INK := Color("2b2027")
+const WINE := Color("a3202f")
+const WINE_DARK := Color("5c111c")
+const SUIT_RED := Color("b2192b")
+const SUIT_DARK := Color("1e1a22")
+const GOLD := Color("e9b84f")
+const GOLD_DEEP := Color("a8761f")
+const GLOW := Color("ffe39a")
+const FELT_DARK := Color("0e2a16")
+const BTN_WINE := Color("a3283a")
+const BTN_GOLD := Color("d7a23c")
+const BTN_GREEN := Color("2f6e3d")
+const BTN_BROWN := Color("6e4a34")
+const BTN_CREAM := Color("f1e3c4")
 
 static var font_regular: Font
 static var font_bold: Font
 static var font_round: Font
+
+const SUIT_FILES := ["spades", "hearts", "clubs", "diamonds"]  # 與 Cards.SUIT_LETTERS（S H C D）同順序
+static var tex := {}
+
+## 載入布偶風點陣圖（_ready 時呼叫一次）
+static func load_textures() -> void:
+	var names := ["back", "face_blank", "title_bg", "title_landscape", "table_portrait", "table_landscape"]
+	for r in ["K", "Q", "J"]:
+		for s in SUIT_FILES:
+			names.append("%s_%s" % [r, s])
+	for s in SUIT_FILES:
+		names.append("suit_" + s)
+	for n in names:
+		var ext := "jpg" if n.begins_with("title") or n.begins_with("table") else "png"
+		tex[n] = load("res://assets/plush/%s.%s" % [n, ext])
 
 # ============================================================== 基本形狀
 static func rounded(ci: CanvasItem, r: Rect2, color: Color, radius: float, border := 0.0, border_color := Color.TRANSPARENT) -> void:
@@ -56,8 +68,8 @@ static func rounded_outline(ci: CanvasItem, r: Rect2, color: Color, radius: floa
 static func soft_shadow(ci: CanvasItem, r: Rect2, radius: float, strength := 0.25, spread := 6.0, offset := Vector2(0, 3)) -> void:
 	for i in 3:
 		var g := spread * (i + 1) / 3.0
-		rounded(ci, r.grow(g * 0.5).grow_individual(0, 0, 0, g * 0.3), Color(0.03, 0.12, 0.16, strength / (i + 2.0)), radius + g * 0.5)
-	rounded(ci, Rect2(r.position + offset, r.size), Color(0.03, 0.12, 0.16, strength), radius)
+		rounded(ci, r.grow(g * 0.5).grow_individual(0, 0, 0, g * 0.3), Color(0.0, 0.06, 0.03, strength / (i + 2.0)), radius + g * 0.5)
+	rounded(ci, Rect2(r.position + offset, r.size), Color(0.0, 0.06, 0.03, strength), radius)
 
 static func vgradient(ci: CanvasItem, r: Rect2, top: Color, bottom: Color) -> void:
 	ci.draw_polygon(PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]),
@@ -96,204 +108,119 @@ static func text_outlined(ci: CanvasItem, t: String, pos: Vector2, fs: int, fill
 static func text_width(t: String, fs: int, font: Font = null) -> float:
 	return (font if font != null else font_regular).get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 
+# ============================================================== 花色（毛氈貼布，已去背）
+static func suit(ci: CanvasItem, s: int, c: Vector2, size: float, modulate := Color.WHITE) -> void:
+	var t: Texture2D = tex.get("suit_" + SUIT_FILES[s])
+	if t == null:
+		return
+	var k := size / float(max(t.get_width(), t.get_height()))
+	var sz := Vector2(t.get_width(), t.get_height()) * k
+	ci.draw_texture_rect(t, Rect2(c - sz / 2.0, sz), false, modulate)
+
 # ============================================================== 牌面
+## 牌點位置（欄 x：-1 左、0 中、1 右；列 y：0 上 ~ 1 下）
+const PIPS := {
+	2: [[0, 0], [0, 1]],
+	3: [[0, 0], [0, 0.5], [0, 1]],
+	4: [[-1, 0], [1, 0], [-1, 1], [1, 1]],
+	5: [[-1, 0], [1, 0], [0, 0.5], [-1, 1], [1, 1]],
+	6: [[-1, 0], [1, 0], [-1, 0.5], [1, 0.5], [-1, 1], [1, 1]],
+	7: [[-1, 0], [1, 0], [0, 0.25], [-1, 0.5], [1, 0.5], [-1, 1], [1, 1]],
+	8: [[-1, 0], [1, 0], [0, 0.25], [-1, 0.5], [1, 0.5], [0, 0.75], [-1, 1], [1, 1]],
+	9: [[-1, 0], [1, 0], [-1, 1.0 / 3], [1, 1.0 / 3], [0, 0.5], [-1, 2.0 / 3], [1, 2.0 / 3], [-1, 1], [1, 1]],
+	10: [[-1, 0], [1, 0], [0, 1.0 / 6], [-1, 1.0 / 3], [1, 1.0 / 3], [-1, 2.0 / 3], [1, 2.0 / 3], [0, 5.0 / 6], [-1, 1], [1, 1]],
+}
+
 ## r 為牌的矩形（可在 draw_set_transform 之下以區域座標呼叫）
 static func card_face(ci: CanvasItem, r: Rect2, card: int, selected := false, dim := 0.0) -> void:
 	var cw := r.size.x
 	var ch := r.size.y
-	var rad := cw * 0.13
+	var rad := cw * 0.075
 	var red := Cards.is_red(card)
-	var col := CORAL if red else INK
+	var col := SUIT_RED if red else SUIT_DARK
 	var rank := Cards.rank_of(card)
-	var suit := Cards.suit_of(card)
-	# 陰影＋紙身
-	rounded(ci, Rect2(r.position + Vector2(0, max(cw * 0.035, 1.2)), r.size), Color(0.02, 0.1, 0.14, 0.30), rad)
-	rounded(ci, r, PAPER if not selected else Color("fff6d8"), rad, 1.0, PAPER_EDGE if not selected else GOLD_DEEP)
-	# 上緣受光、下緣紙色略深（像一張有厚度的厚紙）
-	var band := Rect2(r.position.x + rad * 0.6, r.end.y - ch * 0.10, cw - rad * 1.2, ch * 0.065)
-	ci.draw_rect(band, Color(PAPER_SHADE, 0.55))
-	# 內框細線（大牌時才畫）
-	if cw >= 58.0:
-		rounded_outline(ci, r.grow(-cw * 0.055), Color(col, 0.16), rad * 0.7, 1.0)
-	# 左上：大點數；右上：小花色
-	var fs := int(clamp(cw * 0.43, 13.0, 44.0))
-	var label: String = Cards.RANK_LABELS[rank - 1]
-	var fsx := fs if label != "10" else int(fs * 0.84)
-	var tx := r.position.x + cw * (0.075 if label != "10" else 0.04)
-	ci.draw_string(font_bold, Vector2(tx, r.position.y + fs * 0.97), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsx, col)
-	var ss := cw * 0.29
-	Suits.draw(ci, suit, Vector2(r.end.x - ss * 0.62 - cw * 0.05, r.position.y + fs * 0.60), ss, col)
-	# 中央
-	var mid := r.position + Vector2(cw * 0.5, ch * (0.66 if rank >= 11 or rank == 1 else 0.63))
+	var s := Cards.suit_of(card)
+	rounded(ci, Rect2(r.position + Vector2(0, max(cw * 0.04, 1.2)), r.size), Color(0, 0.05, 0.02, 0.35), rad)
+	var tint := Color(1, 0.96, 0.86) if selected else Color.WHITE
+	var font := font_round if font_round != null else font_bold
+	var fs := int(clamp(cw * 0.42, 13.0, 50.0))
 	if rank >= 11:
-		var mr := cw * 0.31
-		ci.draw_circle(mid, mr, Color(col, 0.10))
-		ci.draw_arc(mid, mr, 0, TAU, 40, Color(col, 0.55), max(1.2, cw * 0.025), true)
-		# 外圈小點：像郵戳齒孔
-		var dots := 14
-		for i in dots:
-			var a := TAU * i / dots
-			ci.draw_circle(mid + Vector2(cos(a), sin(a)) * mr * 1.22, max(0.8, cw * 0.014), Color(col, 0.35))
-		emblem(ci, rank, mid, cw * 0.40, col)
-	elif rank == 1:
-		ci.draw_arc(mid, cw * 0.33, 0, TAU, 40, Color(col, 0.25), max(1.0, cw * 0.02), true)
-		Suits.draw(ci, suit, mid, cw * 0.50, col)
+		var key: String = ["J", "Q", "K"][rank - 11] + "_" + SUIT_FILES[s]
+		ci.draw_texture_rect(tex[key], r, false, tint)
+		# 圖上左上角已有花色徽記；在它右邊補上點數字母（墊一塊米白小布片，縮小時也認得出來）
+		var label: String = ["J", "Q", "K"][rank - 11]
+		var lw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var badge := Rect2(r.position.x + cw * 0.18, r.position.y + cw * 0.035, lw + cw * 0.12, fs * 1.02)
+		rounded(ci, Rect2(badge.position + Vector2(0, 1), badge.size), Color(0, 0, 0, 0.18), cw * 0.06)
+		rounded(ci, badge, Color(CREAM, 0.96), cw * 0.06)
+		if cw >= 40.0:
+			dashed_rect(ci, badge.grow(-cw * 0.025), Color(GOLD_DEEP, 0.55), max(0.8, cw * 0.012), max(2.0, cw * 0.035))
+		_rank_text(ci, label, Vector2(badge.position.x + (badge.size.x - lw) / 2.0, badge.position.y + fs * 0.86), fs, col, font)
+		# 右上角補一個和數字牌相同位置的花色，疊牌時一眼看出花色
+		suit(ci, s, Vector2(r.end.x - cw * 0.22, r.position.y + cw * 0.06 + fs * 0.48), cw * 0.30)
 	else:
-		Suits.draw(ci, suit, mid, cw * 0.48, col)
-	# 右下：紙角摺痕（本作牌面的識別）
-	var f := cw * 0.16
-	var c := r.end - Vector2(cw * 0.02, cw * 0.02)
-	ci.draw_colored_polygon(PackedVector2Array([c - Vector2(f, 0), c - Vector2(0, f), c - Vector2(f, f) * 0.92]), Color(col, 0.13))
-	ci.draw_line(c - Vector2(f, 0), c - Vector2(0, f), Color(col, 0.22), 1.0, true)
+		ci.draw_texture_rect(tex["face_blank"], r, false, tint)
+		var label2: String = Cards.RANK_LABELS[rank - 1]
+		var fsx := fs if label2 != "10" else int(fs * 0.82)
+		var tx := r.position.x + cw * (0.09 if label2 != "10" else 0.06)
+		_rank_text(ci, label2, Vector2(tx, r.position.y + cw * 0.06 + fs * 0.84), fsx, col, font)
+		suit(ci, s, Vector2(r.end.x - cw * 0.22, r.position.y + cw * 0.06 + fs * 0.48), cw * 0.30)
+		var big := cw >= 64.0
+		if rank == 1:
+			suit(ci, s, r.position + Vector2(cw * 0.5, ch * 0.6), cw * 0.62)
+		elif big:
+			# 大牌：照傳統排牌點
+			var area := Rect2(r.position.x + cw * 0.26, r.position.y + ch * 0.36, cw * 0.48, ch * 0.50)
+			var ps := cw * (0.2 if rank <= 8 else 0.18)
+			for p in PIPS[rank]:
+				var c := Vector2(area.position.x + area.size.x * (0.5 + 0.5 * float(p[0])), area.position.y + area.size.y * float(p[1]))
+				suit(ci, s, c, ps)
+		else:
+			# 小牌（手機直向）：一個大花色，點數看左上角
+			suit(ci, s, r.position + Vector2(cw * 0.5, ch * 0.63), cw * 0.52)
+	if selected:
+		rounded_outline(ci, r, GOLD, rad, max(2.0, cw * 0.04))
 	if dim > 0.0:
-		rounded(ci, r, Color(0.1, 0.2, 0.25, dim), rad)
+		rounded(ci, r, Color(0.05, 0.1, 0.06, dim), rad)
 
-## 人頭牌徽記：K 皇冠、Q 扇貝、J 船錨（本作自創的海灣主題）
-static func emblem(ci: CanvasItem, rank: int, c: Vector2, s: float, col: Color) -> void:
-	var w: float = max(1.4, s * 0.075)
-	match rank:
-		13:
-			var pts := PackedVector2Array()
-			for p in [Vector2(-0.48, 0.32), Vector2(-0.48, -0.22), Vector2(-0.24, 0.04), Vector2(0, -0.38), Vector2(0.24, 0.04), Vector2(0.48, -0.22), Vector2(0.48, 0.32)]:
-				pts.append(c + p * s)
-			ci.draw_colored_polygon(pts, col)
-			for p in [Vector2(-0.48, -0.26), Vector2(0, -0.43), Vector2(0.48, -0.26)]:
-				ci.draw_circle(c + p * s, s * 0.075, col)
-			ci.draw_line(c + Vector2(-0.4, 0.2) * s, c + Vector2(0.4, 0.2) * s, PAPER, w * 0.8, true)
-		12:
-			var center := c + Vector2(0, 0.28) * s
-			var pts2 := PackedVector2Array([center])
-			for i in 13:
-				var a := PI + PI * i / 12.0
-				var rr := s * (0.56 + 0.04 * sin(i * PI))
-				pts2.append(center + Vector2(cos(a), sin(a)) * rr)
-			ci.draw_colored_polygon(pts2, col)
-			for i in range(1, 6):
-				var a2 := PI + PI * i / 6.0
-				ci.draw_line(center, center + Vector2(cos(a2), sin(a2)) * s * 0.5, PAPER, w * 0.7, true)
-			ci.draw_colored_polygon(PackedVector2Array([center + Vector2(-0.14, 0) * s, center + Vector2(0.14, 0) * s, center + Vector2(0.09, 0.12) * s, center + Vector2(-0.09, 0.12) * s]), col)
-		11:
-			ci.draw_arc(c + Vector2(0, -0.36) * s, s * 0.09, 0, TAU, 20, col, w, true)
-			ci.draw_line(c + Vector2(0, -0.27) * s, c + Vector2(0, 0.40) * s, col, w * 1.3, true)
-			ci.draw_line(c + Vector2(-0.22, -0.14) * s, c + Vector2(0.22, -0.14) * s, col, w * 1.1, true)
-			ci.draw_arc(c + Vector2(0, 0.02) * s, s * 0.38, 0.12 * PI, 0.88 * PI, 20, col, w * 1.2, true)
-			for sx in [-1.0, 1.0]:
-				var tip := c + Vector2(0.38 * cos(0.12 * PI) * sx, 0.02 + 0.38 * sin(0.12 * PI)) * s
-				tip = c + Vector2(sx * 0.38 * cos(0.12 * PI), 0.02 + 0.38 * sin(0.12 * PI)) * s
-				ci.draw_colored_polygon(PackedVector2Array([tip + Vector2(0, -0.12) * s, tip + Vector2(sx * 0.1, 0.02) * s, tip + Vector2(-sx * 0.06, 0.02) * s]), col)
+## 點數字：粉圓字＋同色細描邊（看起來較粗、縮小也清楚）
+static func _rank_text(ci: CanvasItem, t: String, pos: Vector2, fs: int, col: Color, font: Font) -> void:
+	ci.draw_string_outline(font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, max(1, int(fs * 0.09)), col)
+	ci.draw_string(font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 # ============================================================== 牌背
 static func card_back(ci: CanvasItem, r: Rect2) -> void:
 	var cw := r.size.x
-	var rad := cw * 0.13
-	rounded(ci, Rect2(r.position + Vector2(0, max(cw * 0.035, 1.2)), r.size), Color(0.02, 0.1, 0.14, 0.30), rad)
-	rounded(ci, r, PAPER, rad, 1.0, PAPER_EDGE)
-	var inner := r.grow(-cw * 0.07)
-	rounded(ci, inner, Color("2b5d86"), rad * 0.7)
-	# 波浪紋：一列列小正弦波
-	var rows := 7
-	for i in rows:
-		var y := inner.position.y + inner.size.y * (i + 0.5) / rows
-		var pts := PackedVector2Array()
-		var steps := 10
-		for k in steps + 1:
-			var x := inner.position.x + inner.size.x * 0.08 + inner.size.x * 0.84 * k / steps
-			pts.append(Vector2(x, y + sin(k * PI / 2.5 + i) * inner.size.y * 0.018))
-		ci.draw_polyline(pts, Color(1, 1, 1, 0.16), max(1.0, cw * 0.02), true)
-	# 中央紙船
-	var c := inner.get_center()
-	ci.draw_circle(c, cw * 0.2, Color("234e73"))
-	ci.draw_arc(c, cw * 0.2, 0, TAU, 32, GOLD, max(1.0, cw * 0.025), true)
-	boat(ci, c + Vector2(0, cw * 0.03), cw * 0.24, GOLD, Color(GOLD, 0.0))
-	rounded_outline(ci, inner.grow(-cw * 0.035), Color(GOLD, 0.7), rad * 0.5, max(1.0, cw * 0.018))
-
-## 紙船（船身＋三角帆）
-static func boat(ci: CanvasItem, c: Vector2, s: float, hull: Color, sail: Color) -> void:
-	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-0.6, 0.05) * s, c + Vector2(0.6, 0.05) * s, c + Vector2(0.38, 0.38) * s, c + Vector2(-0.38, 0.38) * s]), hull)
-	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-0.02, -0.62) * s, c + Vector2(0.02, 0.05) * s, c + Vector2(-0.44, 0.05) * s]), hull.lightened(0.25))
-	ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0.04, -0.5) * s, c + Vector2(0.36, 0.05) * s, c + Vector2(0.04, 0.05) * s]), hull.darkened(0.1))
-	if sail.a > 0.0:
-		ci.draw_line(c + Vector2(0, -0.62) * s, c + Vector2(0, 0.05) * s, sail, 1.0)
+	rounded(ci, Rect2(r.position + Vector2(0, max(cw * 0.04, 1.2)), r.size), Color(0, 0.05, 0.02, 0.35), cw * 0.075)
+	ci.draw_texture_rect(tex["back"], r, false)
 
 # ============================================================== 背景
-## 一層紙雕海浪：填色＋上緣亮邊＋下方陰影
-static func paper_wave(ci: CanvasItem, w: float, base_y: float, amp: float, freq: float, phase: float, color: Color, bottom: float) -> void:
-	var pts := PackedVector2Array()
-	var x := -10.0
-	var top := PackedVector2Array()
-	while x <= w + 20.0:
-		var y := base_y + sin(x * freq + phase) * amp + sin(x * freq * 2.3 + phase * 1.7) * amp * 0.25
-		top.append(Vector2(x, y))
-		x += 12.0
-	# 陰影（往上偏移的深色帶，做出紙張疊層感）
-	var shadow := PackedVector2Array()
-	for p in top:
-		shadow.append(p + Vector2(0, -4))
-	shadow.append(Vector2(w + 20, bottom))
-	shadow.append(Vector2(-10, bottom))
-	ci.draw_colored_polygon(shadow, Color(0.02, 0.12, 0.16, 0.18))
-	pts = top.duplicate()
-	pts.append(Vector2(w + 20, bottom))
-	pts.append(Vector2(-10, bottom))
-	ci.draw_colored_polygon(pts, color)
-	ci.draw_polyline(top, Color(1, 1, 1, 0.35), 2.0, true)
+## 把圖蓋滿 size（等比放大、超出裁掉）；align_y 0=靠上、1=靠下
+static func cover(ci: CanvasItem, t: Texture2D, size: Vector2, align_y := 0.5) -> void:
+	var ts := Vector2(t.get_width(), t.get_height())
+	var k: float = max(size.x / ts.x, size.y / ts.y)
+	var ds := ts * k
+	ci.draw_texture_rect(t, Rect2(Vector2((size.x - ds.x) * 0.5, (size.y - ds.y) * align_y), ds), false)
 
+## 牌桌：直向／橫向各一張深綠毛氈（四周有縫線，拉伸填滿以保留縫線邊框）
 static func table_background(ci: CanvasItem, size: Vector2) -> void:
-	vgradient(ci, Rect2(Vector2.ZERO, size), TABLE_TOP, TABLE_BOTTOM)
-	glow(ci, Vector2(size.x * 0.5, -size.y * 0.05), size.x * 0.75, Color(1, 0.95, 0.8, 0.35), 10)
-	# 紙紋顆粒（固定亂數，畫面每次都一樣）
-	var seed_x := 12345
-	for i in 220:
-		seed_x = (seed_x * 1103515245 + 12345) & 0x7fffffff
-		var px := float(seed_x % 10000) / 10000.0 * size.x
-		seed_x = (seed_x * 1103515245 + 12345) & 0x7fffffff
-		var py := float(seed_x % 10000) / 10000.0 * size.y
-		ci.draw_circle(Vector2(px, py), 1.2, Color(1, 1, 1, 0.05))
-	# 底部三層紙雕海浪
-	var h := size.y
-	paper_wave(ci, size.x, h * 0.86, 7.0, 0.018, 0.4, Color(SEA[2], 0.55), h)
-	paper_wave(ci, size.x, h * 0.91, 6.0, 0.022, 2.0, Color(SEA[3], 0.75), h)
-	paper_wave(ci, size.x, h * 0.96, 5.0, 0.026, 4.1, Color(SEA[4], 0.9), h)
+	var t: Texture2D = tex["table_portrait"] if size.x < size.y * 1.05 else tex["table_landscape"]
+	ci.draw_texture_rect(t, Rect2(Vector2.ZERO, size), false)
 
-## 標題畫面的天空與海灣（t 為秒數，用來讓海浪、雲、船動起來）
+## 標題畫面：直向用 title_bg（上方留白放標題），橫向用合成的 title_landscape；再加幾點慢慢飄的金色線屑
 static func title_background(ci: CanvasItem, size: Vector2, t: float) -> void:
-	var horizon := size.y * (0.56 if size.y > size.x else 0.6)
-	vgradient(ci, Rect2(0, 0, size.x, horizon), SKY_TOP, SKY_LOW)
-	vgradient(ci, Rect2(0, horizon - 1, size.x, size.y - horizon + 1), SEA[1], SEA[4])
-	# 太陽
-	var sun := Vector2(size.x * 0.78, horizon * 0.30)
-	glow(ci, sun, size.x * 0.22, Color(1, 0.85, 0.5, 0.9), 10)
-	ci.draw_circle(sun, min(size.x, size.y) * 0.07, SUN)
-	# 雲（圓形組合、緩慢飄移）
-	for i in 3:
-		var cx := fposmod(size.x * (0.15 + i * 0.38) + t * (6 + i * 3), size.x + 160) - 80
-		var cy := horizon * (0.18 + 0.16 * i)
-		var s: float = min(size.x, size.y) * (0.05 + 0.012 * i)
-		for p in [Vector2(-1.2, 0.3), Vector2(0, 0), Vector2(1.1, 0.25), Vector2(0.4, 0.45), Vector2(-0.5, 0.5)]:
-			ci.draw_circle(Vector2(cx, cy) + p * s, s * 0.9, Color(1, 0.98, 0.93, 0.85))
-	# 遠方小島
-	var isl := PackedVector2Array([Vector2(size.x * 0.05, horizon), Vector2(size.x * 0.12, horizon - size.y * 0.035), Vector2(size.x * 0.2, horizon - size.y * 0.05), Vector2(size.x * 0.3, horizon)])
-	ci.draw_colored_polygon(isl, Color("e2a982"))
-	# 海鷗
-	for i in 2:
-		var gx := fposmod(size.x * 0.3 + t * (18 + i * 7) + i * 140, size.x + 60) - 30
-		var gy := horizon * (0.42 + 0.1 * i) + sin(t * 2 + i) * 4
-		var gs := 7.0 + i * 2
-		ci.draw_polyline(PackedVector2Array([Vector2(gx - gs, gy - gs * 0.4), Vector2(gx - gs * 0.4, gy - gs * 0.6), Vector2(gx, gy)]), NAVY, 1.6, true)
-		ci.draw_polyline(PackedVector2Array([Vector2(gx, gy), Vector2(gx + gs * 0.4, gy - gs * 0.6), Vector2(gx + gs, gy - gs * 0.4)]), NAVY, 1.6, true)
-	# 紙雕海浪（四層，前層較快）
-	var span := size.y - horizon
-	paper_wave(ci, size.x, horizon + span * 0.10, 5.0, 0.020, t * 0.5, SEA[0], size.y)
-	var boat_x := size.x * 0.24 + sin(t * 0.3) * size.x * 0.04
-	var boat_y := horizon + span * 0.22 + sin(boat_x * 0.022 + t * 0.8) * 6.0
-	paper_wave(ci, size.x, horizon + span * 0.24, 6.0, 0.022, t * 0.8 + 1.0, SEA[1], size.y)
-	ci.draw_set_transform(Vector2(boat_x, boat_y - 6), sin(t * 1.3) * 0.08, Vector2.ONE)
-	boat(ci, Vector2.ZERO, min(size.x, size.y) * 0.075, Color("fff6e6"), Color.TRANSPARENT)
-	ci.draw_set_transform(Vector2.ZERO, 0, Vector2.ONE)
-	paper_wave(ci, size.x, horizon + span * 0.42, 7.0, 0.018, t * 1.1 + 2.0, SEA[2], size.y)
-	paper_wave(ci, size.x, horizon + span * 0.64, 8.0, 0.016, t * 1.4 + 3.0, SEA[3], size.y)
-	paper_wave(ci, size.x, horizon + span * 0.85, 8.0, 0.02, t * 1.8 + 4.0, SEA[4], size.y)
+	if size.x < size.y * 1.05:
+		cover(ci, tex["title_bg"], size, 0.6)
+	else:
+		cover(ci, tex["title_landscape"], size, 0.5)
+	for i in 14:
+		var ph := float(i) * 1.7
+		var x := fposmod(size.x * fposmod(i * 0.137, 1.0) + sin(t * 0.4 + ph) * 18.0, size.x)
+		var y := fposmod(size.y * fposmod(i * 0.291, 1.0) - t * (6.0 + i % 4), size.y)
+		var a := 0.25 + 0.25 * sin(t * 1.3 + ph)
+		ci.draw_circle(Vector2(x, y), 1.4 + (i % 3) * 0.6, Color(GOLD, a))
 
+# ============================================================== 圖示（以線條繪製）
 # ============================================================== 圖示（以線條繪製）
 static func icon(ci: CanvasItem, id: String, c: Vector2, s: float, col: Color) -> void:
 	var w: float = max(1.6, s * 0.13)
@@ -333,91 +260,131 @@ static func icon(ci: CanvasItem, id: String, c: Vector2, s: float, col: Color) -
 			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-0.34, -0.3) * s, c + Vector2(0.04, 0) * s, c + Vector2(-0.34, 0.3) * s]), col)
 			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0.0, -0.3) * s, c + Vector2(0.38, 0) * s, c + Vector2(0.0, 0.3) * s]), col)
 
+
 # ============================================================== 按鈕
-## 有厚度的紙片按鈕；pressed 時往下壓
-static func chunky_button(ci: CanvasItem, r: Rect2, base: Color, label: String, icon_id := "", pressed := false, enabled := true, fs := 18, sub := "", dark_text := false) -> void:
+## 毛氈貼布按鈕：有厚度、四周一圈縫線；pressed 時往下壓
+static func chunky_button(ci: CanvasItem, r: Rect2, base: Color, label: String, icon_id := "", pressed := false, enabled := true, fs := 18, sub := "", dark_text := false, stacked := false) -> void:
 	var depth: float = clamp(r.size.y * 0.09, 3.0, 6.0)
 	var face := r
 	face.size.y -= depth
 	if pressed:
 		face.position.y += depth - 1.0
-	var b := base if enabled else base.lerp(Color(0.55, 0.6, 0.62), 0.6)
-	var rad: float = min(face.size.y * 0.32, 18.0)
-	rounded(ci, Rect2(r.position + Vector2(0, 2), r.size), Color(0.02, 0.1, 0.14, 0.25), rad)
-	rounded(ci, Rect2(Vector2(r.position.x, r.position.y + depth), Vector2(r.size.x, r.size.y - depth)), b.darkened(0.3), rad)
-	rounded(ci, face, b, rad, 2.0, b.lightened(0.22))
-	# 上半部亮面
-	rounded(ci, Rect2(face.position + Vector2(4, 3), Vector2(face.size.x - 8, face.size.y * 0.42)), Color(1, 1, 1, 0.16), rad * 0.8)
-	var tc := INK if dark_text else Color("fffaf0")
-	var oc := b.darkened(0.45)
+	var b := base if enabled else base.lerp(Color(0.5, 0.5, 0.45), 0.6)
+	var rad: float = min(face.size.y * 0.3, 16.0)
+	rounded(ci, Rect2(r.position + Vector2(0, 3), r.size), Color(0, 0.04, 0.02, 0.35), rad)
+	rounded(ci, Rect2(Vector2(r.position.x, r.position.y + depth), Vector2(r.size.x, r.size.y - depth)), b.darkened(0.35), rad)
+	rounded(ci, face, b, rad)
+	# 毛氈質感：上方柔光
+	rounded(ci, Rect2(face.position + Vector2(3, 2), Vector2(face.size.x - 6, face.size.y * 0.45)), Color(1, 1, 1, 0.10), rad * 0.8)
+	# 縫線
+	var stitch := Color(CREAM, 0.85) if not dark_text else Color(GOLD_DEEP, 0.7)
+	stitched_outline(ci, face.grow(-4.0), stitch, rad * 0.75)
+	var tc := INK if dark_text else Color("fff8ea")
+	var oc := b.darkened(0.5)
 	if not enabled:
 		tc = Color(tc, 0.55)
 	var font := font_round if font_round != null else font_bold
 	var cy := face.position.y + face.size.y * 0.5
-	if icon_id != "" and face.size.x > face.size.y * 1.6:
-		# 左側圓形圖示徽章
+	if icon_id != "" and face.size.x > face.size.y * 1.6 and not stacked:
 		var bc := Vector2(face.position.x + face.size.y * 0.55, cy)
-		var br := face.size.y * 0.32
-		ci.draw_circle(bc, br, b.darkened(0.18))
-		icon(ci, icon_id, bc, br * 1.25, tc)
+		var br := face.size.y * 0.3
+		ci.draw_circle(bc, br, b.darkened(0.22))
+		ci.draw_arc(bc, br, 0, TAU, 28, Color(GOLD, 0.8), 1.5, true)
+		icon(ci, icon_id, bc, br * 1.25, tc if not dark_text else WINE_DARK)
 		var tx := face.position.x + face.size.y * 1.0
 		var tw := face.size.x - face.size.y * 1.15
 		if sub != "":
 			if not dark_text:
-				ci.draw_string_outline(font, Vector2(tx, cy + fs * 0.05), label, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, 4, oc)
-			ci.draw_string(font, Vector2(tx, cy + fs * 0.05), label, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, tc)
-			ci.draw_string(font_regular, Vector2(tx, cy + fs * 0.05 + fs * 0.95), sub, HORIZONTAL_ALIGNMENT_LEFT, tw, int(fs * 0.62), Color(tc, 0.85))
+				ci.draw_string_outline(font, Vector2(tx, cy - fs * 0.05), label, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, 4, oc)
+			ci.draw_string(font, Vector2(tx, cy - fs * 0.05), label, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, tc)
+			ci.draw_string(font_regular, Vector2(tx, cy + fs * 0.78), sub, HORIZONTAL_ALIGNMENT_LEFT, tw, int(fs * 0.62), Color(tc, 0.85))
 		else:
 			if not dark_text:
 				ci.draw_string_outline(font, Vector2(tx, cy + fs * 0.36), label, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, 4, oc)
 			ci.draw_string(font, Vector2(tx, cy + fs * 0.36), label, HORIZONTAL_ALIGNMENT_LEFT, tw, fs, tc)
 	elif icon_id != "":
-		# 窄按鈕：圖示在上、字在下
-		icon(ci, icon_id, Vector2(face.get_center().x, face.position.y + face.size.y * 0.36), face.size.y * 0.34, tc)
+		icon(ci, icon_id, Vector2(face.get_center().x, face.position.y + face.size.y * 0.37), face.size.y * 0.34, tc if not dark_text else WINE_DARK)
 		var f2 := int(fs * 0.72)
 		if not dark_text:
-			ci.draw_string_outline(font, Vector2(face.position.x, face.position.y + face.size.y * 0.86), label, HORIZONTAL_ALIGNMENT_CENTER, face.size.x, f2, 3, oc)
-		ci.draw_string(font, Vector2(face.position.x, face.position.y + face.size.y * 0.86), label, HORIZONTAL_ALIGNMENT_CENTER, face.size.x, f2, tc)
+			ci.draw_string_outline(font, Vector2(face.position.x, face.position.y + face.size.y * 0.84), label, HORIZONTAL_ALIGNMENT_CENTER, face.size.x, f2, 3, oc)
+		ci.draw_string(font, Vector2(face.position.x, face.position.y + face.size.y * 0.84), label, HORIZONTAL_ALIGNMENT_CENTER, face.size.x, f2, tc)
 	else:
 		if not dark_text:
 			ci.draw_string_outline(font, Vector2(face.position.x, cy + fs * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, face.size.x, fs, 4, oc)
 		ci.draw_string(font, Vector2(face.position.x, cy + fs * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, face.size.x, fs, tc)
 
-## 紙片面板（說明、結算）
-static func paper_panel(ci: CanvasItem, r: Rect2) -> void:
-	soft_shadow(ci, r, 22.0, 0.35, 14.0, Vector2(0, 6))
-	rounded(ci, r, PAPER, 22.0, 2.0, PAPER_EDGE)
-	rounded_outline(ci, r.grow(-8), Color(PAPER_EDGE, 0.8), 16.0, 1.5)
+## 圓角縫線（短線段沿圓角矩形排列）
+static func stitched_outline(ci: CanvasItem, r: Rect2, color: Color, radius: float, width := 1.6, dash := 5.0) -> void:
+	var rr: float = min(radius, min(r.size.x, r.size.y) * 0.5)
+	var pts := PackedVector2Array()
+	var corners := [
+		[Vector2(r.end.x - rr, r.position.y + rr), -PI / 2],
+		[Vector2(r.end.x - rr, r.end.y - rr), 0.0],
+		[Vector2(r.position.x + rr, r.end.y - rr), PI / 2],
+		[Vector2(r.position.x + rr, r.position.y + rr), PI],
+	]
+	pts.append(Vector2(r.position.x + rr, r.position.y))
+	for c in corners:
+		for k in 7:
+			var a: float = c[1] + (PI / 2) * k / 6.0
+			pts.append(c[0] + Vector2(cos(a), sin(a)) * rr)
+	pts.append(Vector2(r.position.x + rr, r.position.y))
+	var carry := 0.0
+	var on := true
+	for i in pts.size() - 1:
+		var a2: Vector2 = pts[i]
+		var b2: Vector2 = pts[i + 1]
+		var seg := a2.distance_to(b2)
+		var dir: Vector2 = (b2 - a2) / max(seg, 0.001)
+		var t := 0.0
+		while t < seg:
+			var step: float = min(dash - carry, seg - t)
+			if on:
+				ci.draw_line(a2 + dir * t, a2 + dir * (t + step), color, width, true)
+			t += step
+			carry += step
+			if carry >= dash - 0.001:
+				carry = 0.0
+				on = not on
 
-## 緞帶標題
+## 米白不織布面板（說明、結算），內圈金色縫線
+static func felt_panel(ci: CanvasItem, r: Rect2) -> void:
+	soft_shadow(ci, r, 22.0, 0.4, 14.0, Vector2(0, 6))
+	rounded(ci, r, CREAM, 22.0, 2.0, CREAM_EDGE)
+	rounded(ci, Rect2(r.position + Vector2(6, 6), Vector2(r.size.x - 12, r.size.y * 0.3)), Color(1, 1, 1, 0.18), 16.0)
+	stitched_outline(ci, r.grow(-9), Color(GOLD_DEEP, 0.75), 15.0, 1.8, 6.0)
+
+## 緞帶標題（酒紅布條＋縫線）
 static func ribbon(ci: CanvasItem, c: Vector2, w: float, h: float, color: Color, label: String, fs: int) -> void:
 	var tail := h * 0.55
 	for sx in [-1.0, 1.0]:
 		var x0: float = c.x + sx * (w * 0.5 - tail * 0.3)
 		var pts := PackedVector2Array([Vector2(x0, c.y - h * 0.32 + h * 0.18), Vector2(x0 + sx * tail * 1.3, c.y - h * 0.32 + h * 0.18), Vector2(x0 + sx * tail * 0.9, c.y + h * 0.35), Vector2(x0 + sx * tail * 1.3, c.y + h * 0.68), Vector2(x0, c.y + h * 0.68)])
-		ci.draw_colored_polygon(pts, color.darkened(0.25))
-	rounded(ci, Rect2(c.x - w * 0.5, c.y - h * 0.5, w, h), color, 6.0)
-	rounded(ci, Rect2(c.x - w * 0.5 + 3, c.y - h * 0.5 + 3, w - 6, h * 0.4), Color(1, 1, 1, 0.15), 4.0)
+		ci.draw_colored_polygon(pts, color.darkened(0.3))
+	var body := Rect2(c.x - w * 0.5, c.y - h * 0.5, w, h)
+	rounded(ci, body, color, 6.0)
+	rounded(ci, Rect2(body.position + Vector2(3, 3), Vector2(body.size.x - 6, h * 0.4)), Color(1, 1, 1, 0.12), 4.0)
+	stitched_outline(ci, body.grow(-3.5), Color(GOLD, 0.85), 4.0, 1.4, 4.0)
 	var font := font_round if font_round != null else font_bold
-	ci.draw_string_outline(font, Vector2(c.x - w * 0.5, c.y + fs * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, w, fs, 4, color.darkened(0.45))
-	ci.draw_string(font, Vector2(c.x - w * 0.5, c.y + fs * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, w, fs, Color("fffaf0"))
+	ci.draw_string_outline(font, Vector2(body.position.x, c.y + fs * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, w, fs, 4, color.darkened(0.5))
+	ci.draw_string(font, Vector2(body.position.x, c.y + fs * 0.36), label, HORIZONTAL_ALIGNMENT_CENTER, w, fs, Color("fff8ea"))
 
-## 遊戲標誌：「紙灣接龍」粗描邊字＋下方緞帶
+## 遊戲標誌：「紙灣接龍」米白粗描邊字（酒紅描邊＋深色陰影）＋下方緞帶
 static func logo(ci: CanvasItem, c: Vector2, fs: int, t: float) -> void:
 	var font := font_round if font_round != null else font_bold
 	var title := "紙灣接龍"
 	var w := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var pos := Vector2(c.x - w * 0.5, c.y + fs * 0.35)
-	# 逐字輕微上下浮動
 	var x := pos.x
 	var i := 0
 	for ch in title:
 		var cw := font.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var bob := sin(t * 2.2 + i * 0.8) * fs * 0.03
+		var bob := sin(t * 2.0 + i * 0.8) * fs * 0.025
 		var p := Vector2(x, pos.y + bob)
-		ci.draw_string_outline(font, p + Vector2(0, fs * 0.09), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, int(fs * 0.22), Color(NAVY, 0.45))
-		ci.draw_string_outline(font, p, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, int(fs * 0.22), NAVY)
-		ci.draw_string(font, p, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color("fff8e8") if i % 2 == 0 else Color("ffe3a3"))
+		ci.draw_string_outline(font, p + Vector2(0, fs * 0.08), ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, int(fs * 0.26), Color(0, 0.03, 0.01, 0.55))
+		ci.draw_string_outline(font, p, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, int(fs * 0.24), GOLD)
+		ci.draw_string_outline(font, p, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, int(fs * 0.15), WINE_DARK)
+		ci.draw_string(font, p, ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, CREAM if i % 2 == 0 else Color("ffe6b0"))
 		x += cw
 		i += 1
-	ribbon(ci, c + Vector2(0, fs * 0.98), max(w * 0.82, 180.0), fs * 0.48, BTN_CORAL, "新接龍 · 單人紙牌", int(fs * 0.27))
+	ribbon(ci, c + Vector2(0, fs * 1.0), max(w * 0.8, 180.0), fs * 0.46, BTN_WINE, "新接龍 · 單人紙牌", int(fs * 0.26))
